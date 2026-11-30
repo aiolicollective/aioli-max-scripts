@@ -5,35 +5,65 @@ changing something that looks odd: it may be a fix.
 
 ## Status: in test
 
-- **Tried in 3ds Max 2026 / V-Ray 7** (as our library's script, before this repo):
-  VRayMtl, VRayBitmap, Color Correction, Output, VRayNormalMap on two artworks
-  and a spotlight; a full import of an animated artwork (11 materials, 11 lights:
-  VRayLight spheres and VRayIES, dimensions right). Noise in XYZ object
-  coordinates confirmed by eye.
-- **Not tried in 3ds Max yet:** everything new in 1.0 — the panel, the macro,
-  the Python call from MAXScript, APPLY .JSON TO SELECTION, the Ask / Reuse /
-  Rebuild window, `replaceInstances` on a rebuild, the single undo; and the
-  material families none of the tried assets carried (see question 1).
-- **Tested outside Max** against a fake `pymxs` that records every object created
-  and every property set:
-  - the 1.0 rebuild code, reading format 2, against the library's script reading
-    format 1, on 64 real files (61 library assets, 3 exports of a project):
-    275 materials, 103 lights, 22 light placements — **identical** sequences of
-    objects and properties, warnings included (node names apart: the suffixes
-    are now in English);
-  - scenarios: fresh import (one VRayMtl per name, shared by the objects, inside
-    one undo), a second FBX sharing two material names (reuse: the same material;
-    one material per name in the scene), rebuild (new material, swapped with
-    `replaceInstances`), cancel (nothing imported), apply on a selection
-    (children included, objects outside untouched, unrelated materials listed),
-    apply with nothing selected (question, yes / no), no `_vray.json` (phys2vray
-    opened from the clone), format 1 read = format 2 written and read again, no
-    format 1 key left after the upgrade (keys checked, not text), lights placed
-    in their parents, a second copy of an asset getting its own lights, reuse
-    merging duplicates, a broken graph skipped while the others are built, an
-    unreadable `_vray.json` (question before importing the FBX alone).
-  - reviewed by a separate agent before the first push; its findings are fixed
-    (Yes / No / Cancel answers read as `#yes`, label widths, the points above).
+- **1.0 tried in 3ds Max 2026 / V-Ray 7 (2026-11-30, victor.oli)**, IMPORT FBX
+  on seven assets of our library, scene in centimetres: no Python error;
+  materials built for six assets (19 `VRayMtl` and `VRayLightMtl`), the 11
+  lights of an artwork created. Four defects, all fixed in 1.1:
+  1. a piece of a set (`SOFA_Cliff_02Left.fbx`) has no `_vray.json` of its own:
+     it kept its Physical Materials and was missing from the V-Ray GPU render;
+  2. the lights of the artwork were 100 times too far and too big: its root
+     came in with scale `[100, 100, 100]`, and a light expected 2.31 m above it
+     was at `[209.9, -1866.3, 23143]`;
+  3. three Blender point lights that are not V-Ray lights (candles): "light
+     None not created";
+  4. a concrete whose graph ends with a × 0.08 rendered almost white: the
+     multiplier was on *Output Amount*. Checked by hand in the same scene:
+     Output Amount 1 and **RGB Level 0.08** gives the dark concrete.
+- **Tried in 3ds Max before that** (as our library's script): VRayMtl,
+  VRayBitmap, Color Correction, Output, VRayNormalMap on two artworks and a
+  spotlight; Noise in XYZ object coordinates confirmed by eye.
+- **1.1 is not tried in 3ds Max yet.** New property names are guesses until
+  then (question 9). Still untried from 1.0: APPLY .JSON TO SELECTION, the Ask
+  / Reuse / Rebuild window, `replaceInstances` on a rebuild, the single undo,
+  and the material families the tried assets do not carry (question 1).
+- **Tested outside Max** against a fake `pymxs` that records every object
+  created and every property set, and does 3ds Max's matrix arithmetic:
+  - **1.1 against 1.0 on the 155 `_vray.json` of our library** (395 materials,
+    106 lights): 314 materials give the identical sequence of objects and
+    properties; the 81 others differ only by what 1.1 changes on purpose, each
+    difference sorted by cause, none left unexplained — Output Amount no longer
+    set (54 materials), fog depth and bias (29), translucency amount and
+    illumination method (22), thin-walled refraction (7), an Output of its own
+    for a multiplier after an invert (2), clamp carried (2). Values checked
+    too: the product of all Output multipliers of each material is the same in
+    1.0 and 1.1, and the fog depth is the number 1.0 set as a multiplier.
+    Lights: same matrices as 1.0 when the scene has no stray scale; 3 more
+    lights (the candles).
+  - the defect of the trial reproduced in numbers: with the root at scale 100,
+    1.0 puts the light at `[209.9, -1866.3, 23143]` — the position read in
+    3ds Max — and 1.1 at 231.4 cm above the root, scale 1;
+  - 132 checks on scenarios: set pieces (own file first, set's file, wrong
+    family, unreadable file, lights of a piece, V-Ray materials already in the
+    scene with Reuse / Rebuild / Cancel), roots scaled, turned, in a metre
+    scene, a parent really scaled in the source, a missing parent, animated
+    lights under a scaled root, native point / area / spot lights, every
+    combination of `TexOutput` level / offset / invert / multiplier, fog from
+    both kinds of file, thin wall / translucency / fog depth against the
+    files' own values on 300+ materials, refused property names, and the
+    flows of 1.0 (import, second import with reuse / rebuild / cancel, APPLY
+    on a selection or the whole scene) giving the same Listener and the same
+    events as 1.0 on an asset 1.1 does not change.
+  - What these tests cannot say: the fake accepts every property name, and
+    the formula `TexOutput` is compared with is the one written in the code.
+- **Reviewed by a separate agent** (it had not seen the code being written).
+  Fixed from its findings: a set's file acted on scene materials the piece
+  does not carry (Rebuild); `output_clamp` dropped; a numeric translucency
+  type stopped the material; a plugged fog depth read inverted; settings of
+  the older translucency models set on every model; keys of a light whose
+  parent is missing set in the world; one `!` line per key when a transform
+  cannot be read. Left open, listed below: questions 9 to 15.
+- 1.0 was tested the same way against the library's script on 64 files
+  (identical sequences), and on 32 scenarios.
 
 ## Open questions (to settle in Max)
 
@@ -47,6 +77,13 @@ changing something that looks odd: it may be a fix.
 | 6 | Names: does the FBX importer ever change a material name (characters, a second import of the same name)? Matching is exact; the Listener lists file materials not found on the objects. | `apply_materials` |
 | 7 | `m.materialList[i] = x` from Python writes through to the Multi/Sub (it did in the library script, on one asset). | `apply_materials` |
 | 8 | A 300 MB FBX (25 scans with 8K textures): import time, and the selection of every imported node at the end. | `run_import` |
+| 9 | New in 1.1, names not confirmed: `refraction_thinWalled`, `refraction_fogDepth` (when refused: `refraction_fogMult` = 1 / depth, and a `!` line), `refraction_fogBias`, `translucency_amount`, `texmap_translucency_amount`, the illumination method (`translucency_surfaceLighting` / `_illumMethod` / `_illuminationMethod`), `output.clamp`; for the older translucency models only: `translucency_thickness`, `translucency_scatterCoeff`, `translucency_fbCoeff`, `translucency_multiplier`. Is `translucency_on` numbered like the plugin (5 volumetric, 6 SSS), and the illumination method (0 directional, 1 uniform)? `showProperties (VRayMtl())` settles it. | `Builder.fog`, `Builder.translucency`, `vraymtl` |
+| 10 | Fog: render `TABLE_NewWave` (green resin, depth 1.5 cm) and a glass block (depth 600 cm) next to their Blender vignettes. 1.0 set these numbers as multipliers. | `Builder.fog` |
+| 11 | `RGB_Level` above the spinner's range: 13 materials get 4.5 to 48 on the self-illumination map. The value is read back and a `!` line says if 3ds Max kept another one; if it clamps, the multiplier belongs on `VRayMtl.selfIllumination_multiplier` instead. Does V-Ray GPU also take RGB Level and RGB Offset on float maps (roughness)? | `_rgb_level` |
+| 12 | **Order of operations of an inverted `TexOutput`.** The code reads V-Ray as (x × colour multiplier + offset), invert, × output multiplier — written in our library's script since October, **not checked against V-Ray**. Seven maps depend on it, all flagged in the Listener: four with invert and level / offset in one Output (`PP_SnowDrift`; 3ds Max's own order inside one Output is not known either), three with invert and an output multiplier, built as two Outputs = (1 − x) × m (`PP_Federico_FoggedGlass` × 2, `PP_LaPierreQuiParle`). If V-Ray multiplies first, these three should be 1 − x × m. One render of a ramp through such a node in Blender, next to both constructions in 3ds Max, settles it. Level before offset inside one Output is assumed too (every linear `TexRemap`). | `Builder.map`, `TexOutput` |
+| 13 | `node.transform.row1` … `row4` read from Python: if 3ds Max refuses, a `!` line says so and the light is placed with the transform as it is (the 1.0 behaviour). | `_reference` |
+| 14 | Native lights: `VRayLight` sphere in radiant power — is a 0.044 W candle flame as bright as in the Blender render after V-Ray for Blender's own conversion? A point light of radius 0 gets 1 mm. | `_native_light` |
+| 15 | Lights 1.0 placed 100 times too far are not repaired by a second run: same name under the same parent = already there. Delete them first. | `place_lights` |
 
 ## Design decisions (do not undo without a reason)
 
@@ -103,6 +140,69 @@ or a missing key gives a `!` line and leaves that material as it was; the others
 go on, inside the same undo. A `_vray.json` that cannot be read stops IMPORT
 before the FBX, with a question: import the FBX alone?
 
+### Lights: position and rotation of the parent, not its scale (1.1)
+The file gives each light in metres, in its parent and in the root. 1.0
+multiplied those rows, converted to scene units, by the parent's transform as
+it is in 3ds Max. A root imported from an FBX can carry a scale that is only a
+unit conversion: 100 on our library's roots in a centimetre scene. The light
+then went 100 times too far and was 100 times too big. 1.1 takes where the node
+is and how it is turned, and gives it the scale it had **in the source**
+(worked out from the file: reference = inverse(rows in it) × rows in the world;
+1 for the 106 lights of our library). The keys of an animated light are in its
+parent's space: when the parent is not found they are not set (1.0 set them in
+the world), and the Listener says so. Decided by victor.oli on 2026-11-30 after
+reading the positions in 3ds Max: lights in the world, scale 1.
+Consequence: on an asset someone scaled on purpose in 3ds Max, APPLY places the
+lights at the source's distances — scale them with the asset.
+
+### A piece of a set takes the set's file (1.1)
+Our library exports a set as one FBX of the set, one FBX per piece, and one
+`_vray.json`, the set's. The piece is looked up by its name
+(`<set>_<piece>.fbx`), shortened one `_part` at a time; an own file always
+wins. A file found by a name alone can be the wrong one, so it is given less
+power than an own file: the FBX is imported **first**, and the file then acts
+only on the materials the piece carries — the question about V-Ray materials
+already in the scene, Reuse and Rebuild are limited to those names. A material
+of the set that is not on the piece, or of another family, is never rebuilt or
+merged. When the piece carries none of the file's names, nothing is touched,
+the Listener says the file is not this FBX's and phys2vray opens. (Cancel at
+the question therefore leaves the FBX imported, with its Physical Materials.)
+Generic materials shared by several families (`MAT_…`: one name, one setting
+in our library) are built from whichever set file was found. Lights: only
+those whose parent is among the imported objects (a piece is exported centred
+on its own root; the set's root is not in it).
+
+### Native Blender lights: V-Ray for Blender's own conversion (1.1)
+A light without `plugin` is a Blender light V-Ray for Blender does not hold as
+a V-Ray light. It is rebuilt with the rule that add-on uses when it converts a
+native light (7.5, `exporting/light_convert.py`): radiant power in W = energy ×
+mean of the colour × 1.46 (their measured factor between Cycles and V-Ray),
+colour divided by its peak when above 1, hidden from the camera. A point light
+becomes a sphere of the light's radius (the add-on makes it an omni with that
+shadow radius; the sphere is the nearest `VRayLight`), an area light a
+rectangle or a disc. Spot and sun need values
+the file does not hold.
+
+### Multipliers on RGB Level, never on Output Amount (1.1)
+V-Ray does not multiply a map by the *Output Amount* of its Output (trial of
+2026-11-30). Every multiplier of these nodes is on **RGB Level**: the result
+multiplier of `TexCombineColor` / `Float` / `LightMtl`, and in `TexOutput` the
+colour multiplier × the output multiplier (the offset × the output
+multiplier); `output_clamp` is carried to the Output's clamp. With an invert,
+the output multiplier gets an Output of its own on top of the inverting one:
+see question 12 for what that assumes. A bitmap's own colour multiplier is
+not carried (one material in our library, said in the Listener).
+
+### Fog: the file holds a depth (1.1)
+1.0 set `refraction_fogMult` from the file's `fog_mult`. In a file written from
+a V-Ray for Blender node that number is the **depth** in cm — the add-on shows
+`fog_mult` as "Depth (cm)" and inverts it when it exports
+(`plugins/BRDF/BRDFVRayMtl.py`, 7.5) — so the fog came in inverted: a glass at
+depth 600 cm got a multiplier of 600. 1.1 sets `refraction_fogDepth`, and reads
+plugin values (a file written from a `.vrscene`, no "Depth (cm)") as
+`fog_depth / fog_mult`. See FORMAT.md. With a translucency on, colour and depth
+are set even when the colour is white: they are the scatter colour and radius.
+
 ### Lights: already there = same name under the same parent
 Before 1.0 a light was skipped when any node of that name existed in the scene,
 so a second copy of an asset came without lights. Now it is skipped only when
@@ -141,11 +241,15 @@ what guarantees the upgrade lost nothing.
 - **Old materials leave the Slate views** when nothing in the scene uses them
   any more (phys2vray's method); a material nothing uses is not saved with the
   scene.
-- **Fog:** V-Ray for Blender converts the fog multiplier with the units itself;
-  the value is set as it is and flagged for a check in a render.
+- **Fog:** superseded in 1.1, see "Fog: the file holds a depth".
 
 ## Ideas, not done
 
-- Socket multipliers other than 100 % (`multiplier` on a link): one in 64 files.
+- Socket multipliers other than 100 % (`multiplier` on a link): two sockets in
+  our 155 files (a self-illumination at 50 %, a refraction at 80 %).
+- The subdivision modifier of the source is not in the FBX on purpose; a
+  TurboSmooth is put back by hand where needed (victor.oli, 2026-11-30).
+- A per-channel multiplier (`color_mult` with three different values) is set as
+  its mean: no such node in our files.
 - A REPORT button (what would be built, without touching the scene), as in phys2vray.
 - Rebuild lights too on **rebuild** (today a light already under its parent is skipped).
