@@ -7,7 +7,7 @@
 	FBX imported earlier too: the materials are found by their name.
 
 	Author   : /ai.oli collective
-	Version  : 1.1 (in test)
+	Version  : 1.2 (in test)
 	Compat.  : 3ds Max 2022+ (Python 3, pymxs) with V-Ray 5+. Written for
 	           3ds Max 2026 / V-Ray 7.
 	Usage    : Scripting > Run Script, or drag & drop into 3ds Max. The script
@@ -18,13 +18,16 @@
 	                   V-Ray materials and lights from the file. A piece of a
 	                   set (<set>_<piece>.fbx) takes <set>_vray.json. Without
 	                   any: import, the new objects selected, phys2vray opened
-	                   (CONVERT TO V-RAY, generic Physical -> VRayMtl).
+	                   on its CONVERT tab (PHYSICAL -> V-RAY, generic
+	                   Physical -> VRayMtl).
 	APPLY .JSON...     the file's materials replace those of the same name on
 	                   the selection and its children (nothing selected: the
 	                   whole scene, after a question).
 	A V-Ray material with the same name already in the scene: ask (a window
 	lists them), reuse it, or rebuild it from the file everywhere it is used.
-	Materials and lights in a single undo. Details in the Listener (F11).
+	Materials and lights in a single undo. When a run ends, a small window
+	sums it up (1.2): what came in, what was built, what deserves a look.
+	Details in the Listener (F11).
 
 	This file is the panel and the launcher; the work is in fbx2vray.py, next
 	to it, run again at every click (a git pull applies at once). The file
@@ -38,6 +41,9 @@ global aioli_fbx2vray_ask      -- called from fbx2vray.py: "reuse" / "rebuild" /
 global aioli_fbx2vray_request  -- set by the panel, read by fbx2vray.py, cleared after the run
 global aioli_fbx2vray_askItems
 global aioli_fbx2vray_answer
+global aioli_roFbx2VraySum     -- the summary shown when a run ends (1.2)
+global aioli_fbx2vray_summary  -- called from fbx2vray.py with the lines of the summary
+global aioli_fbx2vray_sumData
 
 (
 	------------------------------------------------------------------------
@@ -87,14 +93,78 @@ global aioli_fbx2vray_answer
 	)
 
 	------------------------------------------------------------------------
+	-- SUMMARY (1.2): what a run did, shown when it ends. Not modal: it can
+	-- stay open next to the panel, and the next run replaces it. Three
+	-- lines, then only what deserves a look; the Listener keeps the details.
+	-- aioli_fbx2vray_sumData = #(head, objects, materials, lights, number of
+	-- lines to check, those lines, the whole summary as text for COPY)
+	------------------------------------------------------------------------
+	rollout aioli_roFbx2VraySum "aioli-fbx2vray - done" width:380
+	(
+		label lbFile "" pos:[12,10] width:356 height:16
+		label lbK1 "Objects" pos:[12,34] width:70 height:16
+		label lbV1 "" pos:[88,34] width:280 height:16
+		label lbK2 "Materials" pos:[12,52] width:70 height:16
+		label lbV2 "" pos:[88,52] width:280 height:16
+		label lbK3 "Lights" pos:[12,70] width:70 height:16
+		label lbV3 "" pos:[88,70] width:280 height:16
+		label lbCheck "" pos:[12,94] width:356 height:16
+		edittext etCheck "" pos:[12,112] width:356 height:100 readOnly:true
+		label lbLog "Details in the Listener (F11)." pos:[12,228] width:180 height:16
+		button btnCopy "COPY" pos:[196,222] width:84 height:28 \
+			tooltip:"Copies this summary to the clipboard."
+		button btnOk "OK" pos:[284,222] width:84 height:28
+
+		on aioli_roFbx2VraySum open do
+		(
+			local d = aioli_fbx2vray_sumData
+			lbFile.text = d[1]
+			lbV1.text = d[2]
+			lbV2.text = d[3]
+			lbV3.text = d[4]
+			if d[5] > 0 then
+			(
+				lbCheck.text = "!  " + (d[5] as string) + " to check"
+				etCheck.text = d[6]
+			)
+			else
+			(
+				-- nothing to check: no list, a shorter window
+				lbCheck.text = "Nothing to check."
+				etCheck.visible = false
+				lbLog.pos = [12,124]
+				btnCopy.pos = [196,118]
+				btnOk.pos = [284,118]
+				try (aioli_roFbx2VraySum.height = 156) catch ()
+			)
+		)
+		on btnCopy pressed do try (setclipboardText aioli_fbx2vray_sumData[7]) catch ()
+		on btnOk pressed do destroyDialog aioli_roFbx2VraySum
+	)
+
+	fn aioli_fbx2vray_summary head objects materials lights nCheck checkText copyText =
+	(
+		aioli_fbx2vray_sumData = #(head, objects, materials, lights, nCheck, checkText, copyText)
+		try (destroyDialog aioli_roFbx2VraySum) catch()
+		-- to the right of the panel when it is open, else where 3ds Max puts it
+		local p = undefined
+		try (if aioli_roFbx2Vray.inDialog do p = (GetDialogPos aioli_roFbx2Vray) + [316, 0]) catch (p = undefined)
+		if p != undefined then
+			createDialog aioli_roFbx2VraySum width:380 height:260 pos:p
+		else
+			createDialog aioli_roFbx2VraySum width:380 height:260
+		true
+	)
+
+	------------------------------------------------------------------------
 	-- PANEL
 	------------------------------------------------------------------------
-	rollout aioli_roFbx2Vray "aioli-fbx2vray 1.1" width:300
+	rollout aioli_roFbx2Vray "aioli-fbx2vray 1.2" width:300
 	(
 		group "FBX + _vray.json"
 		(
 			button btnImport "IMPORT FBX..." width:272 height:30 \
-				tooltip:"Imports an FBX. With its <name>_vray.json next to it (or the one of its set, for a piece):\nV-Ray materials and lights rebuilt from the file. Without: the FBX alone, its objects selected, phys2vray opened."
+				tooltip:"Imports an FBX. With its <name>_vray.json next to it (or the one of its set, for a piece):\nV-Ray materials and lights rebuilt from the file. Without: the FBX alone, its objects selected,\nphys2vray opened on its CONVERT tab."
 			button btnApply "APPLY .JSON TO SELECTION..." width:272 height:30 \
 				tooltip:"For an FBX already in the scene: the materials of a _vray.json replace those\nof the same name on the selection and its children (nothing selected: the whole scene)."
 		)
@@ -104,7 +174,7 @@ global aioli_fbx2vray_answer
 			dropdownList ddExisting "" items:#("Ask", "Reuse it", "Rebuild it from the .json") width:272
 			checkbox chkLights "Create the lights of the .json" checked:true
 		)
-		label lbLog "Details in the MAXScript Listener (F11)." align:#left
+		label lbLog "Summary at the end. Details: Listener (F11)." align:#left
 
 		fn saveIni =
 		(
