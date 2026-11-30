@@ -7,16 +7,22 @@
 	FBX -> Physical Material on import), works on any Physical Material.
 
 	Author   : /ai.oli collective
-	Version  : 1.8 (in test)
+	Version  : 1.9 (in test)
 	Compat.  : 3ds Max 2017+ (Physical Material) with V-Ray 5+ (metalness,
 	           roughness mode, coat, sheen). Written for 3ds Max 2026 / V-Ray 7.
 	Usage    : Scripting > Run Script, or drag & drop into 3ds Max. The script
 	           registers itself in Customize User Interface, category
 	           "aiolicollective", action "phys2vray".
 
-	REPORT prints what each Physical Material holds and what would be done,
-	without touching the scene. CONVERT does it, in a single undo.
-	Both write their details to the MAXScript Listener (F11).
+	Two tabs (1.9). EXPORT writes the selection to files for Blender and
+	leaves the scene as it was. CONVERT changes the materials in the scene:
+	PHYSICAL -> V-RAY and V-RAY -> PHYSICAL, each in a single undo. The
+	settings that rarely change are folded under "More options".
+
+	PHYSICAL -> V-RAY replaces the Physical Materials with VRayMtl. REPORT
+	(More options) prints what each Physical Material holds and what would
+	be done, without touching the scene. Details in the MAXScript Listener
+	(F11).
 
 	Bitmaps become VRayBitmaps; the VRayBitmaps of one material share one
 	VRayUVWRandomizer, each material has its own. Normal maps get their
@@ -25,15 +31,15 @@
 
 	The other way round (1.4): the VRayMtl of the selection become Physical
 	Materials, VRayBitmaps become Bitmaps and VRayNormalMaps Normal Bumps, so
-	an FBX or glTF export opens in Blender with its textures. EXPORT does it
-	for the export only and leaves the scene as it was; CONVERT IN SCENE does
-	it in the scene, in a single undo.
+	an FBX or glTF export opens in Blender with its textures. EXPORT
+	SELECTION does it for the export only and leaves the scene as it was;
+	V-RAY -> PHYSICAL does it in the scene, in a single undo.
 
 	For V-Ray for Blender (1.7): EXPORT can also write a .vrscene of the
-	selection, its V-Ray materials as they are. In Blender: File > Import >
-	V-Ray Scene (.vrscene), Native Objects. V-Ray's exporter does not write
-	Physical Materials (1.7.2): they are written as the VRayMtl CONVERT TO
-	V-RAY would make, for the export only.
+	selection, its V-Ray materials as they are (ticked by default since 1.9).
+	In Blender: File > Import > V-Ray Scene (.vrscene), Native Objects.
+	V-Ray's exporter does not write Physical Materials (1.7.2): they are
+	written as the VRayMtl PHYSICAL -> V-RAY would make, for the export only.
 
 	Instances and cameras (1.8): the FBX keeps the instances of the
 	selection (Preserve Instances, an option). FBX and glTF lose V-Ray
@@ -43,6 +49,7 @@
 
 global aioli_roPhys2Vray      -- the tool window
 global aioli_phys2vray_open   -- entry point called by the macroScript
+global aioli_phys2vray_tab    -- set to 1 (EXPORT) or 2 (CONVERT) by a caller that wants that tab; read once at opening
 
 (
 	------------------------------------------------------------------------
@@ -55,7 +62,7 @@ global aioli_phys2vray_open   -- entry point called by the macroScript
 	-- (declared global at the top of the file: scene callbacks are evaluated
 	--  in global scope and must be able to find the window by its name)
 	------------------------------------------------------------------------
-	rollout aioli_roPhys2Vray "aioli-phys2vray" width:300
+	rollout aioli_roPhys2Vray "aioli-phys2vray 1.9" width:300
 	(
 		----------------------------------------------------------------
 		-- STATE OF ONE RUN
@@ -105,65 +112,80 @@ global aioli_phys2vray_open   -- entry point called by the macroScript
 		local vsConverted = 0       -- Physical Materials written as VRayMtl
 
 		----------------------------------------------------------------
-		-- UI
+		-- UI (1.9)
+		-- Two tabs in this one rollout, EXPORT and CONVERT. Every control
+		-- has a fixed position: a tab shows its own controls and hides the
+		-- others, and "More options" only makes the dialog taller. The
+		-- status line and the "More options" button are shared and sit
+		-- under the buttons of the tab on show (placed by showTab).
+		-- The control names are the ones of 1.8: the rest of the file reads
+		-- them as before.
 		----------------------------------------------------------------
-		label lblSel "" align:#left width:280
-		label lblFwd "PHYSICAL -> V-RAY   (imports from Blender)" align:#left offset:[0,4]
+		local tabNow = 1          -- 1 EXPORT, 2 CONVERT
+		local moreExp = false     -- "More options" unfolded on the EXPORT tab
+		local moreCnv = false     -- "More options" unfolded on the CONVERT tab
 
-		group "Reflection"
-		(
-			checkbox chkPbrRefl "White reflection, Fresnel from IOR (PBR)" checked:true \
-				tooltip:"Recommended for Blender FBX: reflection colour white, Fresnel from the IOR.\nOff: reflection = Physical reflectivity x reflection colour, and their maps."
-			dropdownlist ddlRough "Roughness map is :" items:#("As set in the Physical (Inv)", "Roughness", "Glossiness") \
-				selection:1 width:270 \
-				tooltip:"Physical has an Inv(ert) toggle on roughness. Leave it to the Physical, or force how the map is read."
-		)
+		label lblSel "" pos:[10,8] width:280 height:16
+		checkbutton cbExport "EXPORT" pos:[10,30] width:140 height:26 checked:true \
+			tooltip:"Writes the selection to files for Blender. The scene is left as it was."
+		checkbutton cbConvert "CONVERT" pos:[150,30] width:140 height:26 \
+			tooltip:"Replaces materials in the scene: Physical -> V-Ray, or V-Ray -> Physical."
 
-		group "Maps"
-		(
-			checkbox chkVRayBitmap "Bitmap -> VRayBitmap" checked:true \
-				tooltip:"Every Bitmap plugged in the converted materials becomes a VRayBitmap (same file, coordinates and output).\nThe old Bitmap is not modified: other materials using it keep it."
-			checkbox chkRandomizer "VRayUVWRandomizer per material" checked:true offset:[14,0] \
-				tooltip:"Each material gets its own VRayUVWRandomizer, shared by all its VRayBitmaps (mapSource).\nKeep it neutral for unwrapped (non-tiling) textures."
-			checkbox chkNormalBump "Normal Bump -> VRayNormalMap" checked:true \
-				tooltip:"Rebuilds a Normal Bump as a VRayNormalMap (same maps, multipliers and flips)."
-			checkbox chkWrapNormal "Bump bitmap named *normal* -> normal map" checked:true \
-				tooltip:"A bare bitmap in the bump slot whose file name says normal (normal, nrm, _nor, _n)\nis read as a normal map, not as a height map: wrapped in a VRayNormalMap."
-			checkbox chkFlipGreen "Flip green: OpenGL normal maps (Blender)" checked:true \
-				tooltip:"V-Ray for 3ds Max reads normal maps as DirectX (Y-), Blender writes OpenGL (Y+).\nUntick for DirectX normal maps (made for 3ds Max, Unreal, Substance DirectX preset)."
-			checkbox chkAlphaOpacity "Transparency map -> Opacity (Blender alpha)" checked:true \
-				tooltip:"A map in the Physical transparency slot is read as an alpha cutout (Blender)\nand goes to the VRayMtl opacity slot instead of refraction."
-			checkbox chkLinear "Data maps in linear (gamma 1.0 / Raw)" checked:true \
-				tooltip:"Roughness, metalness, normal, bump, opacity... are data, not colour.\nVRayBitmap: transfer function none, primaries Raw (off: from 3ds Max). Bitmap kept: reloaded with gamma 1.0 (gamma mode) or Raw (OCIO).\nA bitmap also used in a colour slot is treated as colour. Colour maps always get sRGB, primaries sRGB (EXR / HDR: none, Default)."
-		)
+		-- shared by the two tabs
+		label lblStatus "" pos:[10,162] width:280 height:28
+		button btnMore "+  More options" pos:[10,196] width:280 height:20 \
+			tooltip:"Shows or hides the settings that rarely change.\nFolded, the button says how many of them are off their default value."
 
-		button btnReport "REPORT" width:136 height:30 across:2 \
-			tooltip:"Prints what each Physical holds and what CONVERT would do. Changes nothing."
-		button btnGo "CONVERT TO V-RAY" width:136 height:30 \
-			tooltip:"Replaces the Physical Materials of the selection with VRayMtl, in a single undo."
-
-		label lblRev "V-RAY -> PHYSICAL   (exports to Blender)" align:#left offset:[0,10]
-		group "Export"
-		(
-			checkbox chkFbx "FBX" checked:true across:2 \
-				tooltip:"Writes an .fbx of the selection."
-			checkbox chkGlb "glTF binary (.glb)" checked:true \
-				tooltip:"Writes a .glb of the selection next to the .fbx (3ds Max 2023+ glTF exporter).\nBlender rebuilds roughness, metalness, normal and alpha from a glTF more faithfully than from an FBX."
-			checkbox chkVrscene ".vrscene (V-Ray for Blender)" checked:false \
-				tooltip:"Writes a .vrscene of the selection with its V-Ray materials as they are.\nPhysical Materials, which V-Ray's exporter does not write, go in as VRayMtl (for the export only).\nIn Blender with V-Ray: File > Import > V-Ray Scene (.vrscene), Native Objects.\nTexture paths are written as they are: Blender must see the same files."
-			checkbox chkEmbed "Embed textures in the FBX" checked:true \
-				tooltip:"Embed Media: the .fbx carries its textures, Blender unpacks them on import.\nThe FBX exporter's own setting is put back after the export."
-			checkbox chkInstances "Keep instances in the FBX" checked:true \
-				tooltip:"Preserve Instances: instanced objects share one mesh in the .fbx, and Blender\nimports them as linked meshes. Off: every object gets its own copy of the mesh.\nThe FBX exporter's own setting is put back after the export."
-			checkbox chkUnwrap "Plug the texture found inside other maps" checked:true \
-				tooltip:"FBX and glTF only carry plain bitmaps: an Output, Color Correction, Triplanar... is lost on the way.\nOn: a map holding a single texture is replaced by that texture (what the map did is lost, the log says so).\nOff: the map is plugged as it is, and Blender will not see its texture."
-		)
-		button btnExport "EXPORT SELECTION..." width:136 height:30 across:2 \
+		-- EXPORT tab
+		label lblExpCap "Writes the selection for Blender.\nThe scene is not changed." pos:[10,64] width:280 height:28
+		checkbox chkFbx "FBX" pos:[10,98] checked:true \
+			tooltip:"Writes an .fbx of the selection."
+		checkbox chkVrscene ".vrscene" pos:[84,98] checked:true \
+			tooltip:"Writes a .vrscene of the selection with its V-Ray materials as they are (V-Ray for Blender).\nPhysical Materials, which V-Ray's exporter does not write, go in as VRayMtl (for the export only).\nIn Blender with V-Ray: File > Import > V-Ray Scene (.vrscene), Native Objects.\nTexture paths are written as they are: Blender must see the same files."
+		checkbox chkGlb "glTF (.glb)" pos:[180,98] checked:false \
+			tooltip:"Writes a .glb of the selection next to the .fbx (3ds Max 2023+ glTF exporter).\nBlender rebuilds roughness, metalness, normal and alpha from a glTF more faithfully than from an FBX."
+		button btnExport "EXPORT SELECTION..." pos:[10,120] width:280 height:34 \
 			tooltip:"Gives the selection Physical Materials for the export only, writes the FBX / .glb,\nthen puts the VRayMtl back. The .vrscene keeps the VRayMtl as they are\n(and the view, when the active viewport looks through a selected camera).\nThe scene is left as it was, nothing goes to the undo stack."
-		button btnToPhys "CONVERT IN SCENE" width:136 height:30 \
-			tooltip:"Replaces the VRayMtl of the selection with Physical Materials in the scene,\nin a single undo (Ctrl+Z to go back). Export it yourself afterwards."
+		-- EXPORT tab, More options
+		checkbox chkEmbed "Embed textures in the FBX" pos:[24,224] checked:true \
+			tooltip:"Embed Media: the .fbx carries its textures, Blender unpacks them on import.\nThe FBX exporter's own setting is put back after the export."
+		checkbox chkInstances "Keep instances in the FBX" pos:[24,244] checked:true \
+			tooltip:"Preserve Instances: instanced objects share one mesh in the .fbx, and Blender\nimports them as linked meshes. Off: every object gets its own copy of the mesh.\nThe FBX exporter's own setting is put back after the export."
+		checkbox chkUnwrap "Plug the texture found inside other maps" pos:[24,264] checked:true \
+			tooltip:"FBX and glTF only carry plain bitmaps: an Output, Color Correction, Triplanar... is lost on the way.\nOn: a map holding a single texture is replaced by that texture (what the map did is lost, the log says so).\nOff: the map is plugged as it is, and Blender will not see its texture.\nV-RAY -> PHYSICAL (CONVERT tab) reads this setting too."
 
-		label lblStatus "" align:#left width:280 height:28
+		-- CONVERT tab
+		label lblCnvCap "Changes the materials of the selection, in the scene.\nCtrl+Z to go back." pos:[10,64] width:280 height:28
+		button btnGo "PHYSICAL -> V-RAY" pos:[10,98] width:280 height:34 \
+			tooltip:"For an FBX coming from Blender: replaces the Physical Materials of the selection\nwith VRayMtl and plugs their maps back, in a single undo."
+		button btnToPhys "V-RAY -> PHYSICAL" pos:[10,136] width:280 height:34 \
+			tooltip:"Replaces the VRayMtl of the selection with Physical Materials in the scene,\nin a single undo (Ctrl+Z to go back). To export it yourself afterwards:\nEXPORT SELECTION does the same for its files only and leaves the scene as it was."
+		-- CONVERT tab, More options (all of them are settings of PHYSICAL -> V-RAY)
+		button btnReport "REPORT" pos:[10,240] width:80 height:24 \
+			tooltip:"Prints in the Listener (F11) what each Physical holds and what PHYSICAL -> V-RAY would do. Changes nothing."
+		label lblReport "Lists what PHYSICAL -> V-RAY would do.\nChanges nothing." pos:[98,238] width:192 height:28
+		groupBox grpRefl "Physical -> V-Ray: reflection" pos:[10,272] width:280 height:88
+		checkbox chkPbrRefl "White reflection, Fresnel from IOR (PBR)" pos:[20,290] checked:true \
+			tooltip:"Recommended for Blender FBX: reflection colour white, Fresnel from the IOR.\nOff: reflection = Physical reflectivity x reflection colour, and their maps."
+		label lblRough "Roughness map is :" pos:[20,312] width:260 height:14
+		dropdownlist ddlRough items:#("As set in the Physical (Inv)", "Roughness", "Glossiness") \
+			selection:1 pos:[20,328] width:260 \
+			tooltip:"Physical has an Inv(ert) toggle on roughness. Leave it to the Physical, or force how the map is read."
+		groupBox grpMaps "Physical -> V-Ray: maps" pos:[10,366] width:280 height:166
+		checkbox chkVRayBitmap "Bitmap -> VRayBitmap" pos:[20,386] checked:true \
+			tooltip:"Every Bitmap plugged in the converted materials becomes a VRayBitmap (same file, coordinates and output).\nThe old Bitmap is not modified: other materials using it keep it."
+		checkbox chkRandomizer "VRayUVWRandomizer per material" pos:[34,406] checked:true \
+			tooltip:"Each material gets its own VRayUVWRandomizer, shared by all its VRayBitmaps (mapSource).\nKeep it neutral for unwrapped (non-tiling) textures."
+		checkbox chkNormalBump "Normal Bump -> VRayNormalMap" pos:[20,426] checked:true \
+			tooltip:"Rebuilds a Normal Bump as a VRayNormalMap (same maps, multipliers and flips)."
+		checkbox chkWrapNormal "Bump bitmap named *normal* -> normal map" pos:[20,446] checked:true \
+			tooltip:"A bare bitmap in the bump slot whose file name says normal (normal, nrm, _nor, _n)\nis read as a normal map, not as a height map: wrapped in a VRayNormalMap."
+		checkbox chkFlipGreen "Flip green: OpenGL normal maps (Blender)" pos:[20,466] checked:true \
+			tooltip:"V-Ray for 3ds Max reads normal maps as DirectX (Y-), Blender writes OpenGL (Y+).\nUntick for DirectX normal maps (made for 3ds Max, Unreal, Substance DirectX preset)."
+		checkbox chkAlphaOpacity "Transparency map -> Opacity (Blender alpha)" pos:[20,486] checked:true \
+			tooltip:"A map in the Physical transparency slot is read as an alpha cutout (Blender)\nand goes to the VRayMtl opacity slot instead of refraction."
+		checkbox chkLinear "Data maps in linear (gamma 1.0 / Raw)" pos:[20,506] checked:true \
+			tooltip:"Roughness, metalness, normal, bump, opacity... are data, not colour.\nVRayBitmap: transfer function none, primaries Raw (off: from 3ds Max). Bitmap kept: reloaded with gamma 1.0 (gamma mode) or Raw (OCIO).\nA bitmap also used in a colour slot is treated as colour. Colour maps always get sRGB, primaries sRGB (EXR / HDR: none, Default)."
 
 		----------------------------------------------------------------
 		-- SMALL HELPERS
@@ -2179,7 +2201,7 @@ global aioli_phys2vray_open   -- entry point called by the macroScript
 		-- .vrscene (1.7.2): the material an object carries while the .vrscene is
 		-- written. V-Ray's .vrscene exporter does not write Physical Materials
 		-- ("Unsupported material" in V-Ray's log, test of 1.7): a Physical becomes
-		-- the VRayMtl CONVERT TO V-RAY would make, for the export only. A container
+		-- the VRayMtl PHYSICAL -> V-RAY would make, for the export only. A container
 		-- holding one is copied with it converted: a Multi/Sub-Object rebuilt slot
 		-- by slot, any other (VRayBlendMtl, VRay2SidedMtl...) copied. Anything else
 		-- is written as it is. Nothing here enters the scene's material tree.
@@ -2596,7 +2618,7 @@ global aioli_phys2vray_open   -- entry point called by the macroScript
 			written
 		)
 
-		-- CONVERT IN SCENE: the VRayMtls replaced wherever they are used, like the
+		-- V-RAY -> PHYSICAL: the VRayMtls replaced wherever they are used, like the
 		-- Physical -> V-Ray way, and the V-Ray maps' cut-off nodes taken out of
 		-- the Slate views
 		fn reverseConvert found cm =
@@ -2857,11 +2879,14 @@ global aioli_phys2vray_open   -- entry point called by the macroScript
 				setINISetting iniFile "Settings" "AlphaOpacity" (chkAlphaOpacity.checked as string)
 				setINISetting iniFile "Settings" "Linear" (chkLinear.checked as string)
 				setINISetting iniFile "Settings" "ExportFbx" (chkFbx.checked as string)
-				setINISetting iniFile "Settings" "ExportGlb" (chkGlb.checked as string)
-				setINISetting iniFile "Settings" "ExportVrscene" (chkVrscene.checked as string)
+				setINISetting iniFile "Settings" "WriteGlb" (chkGlb.checked as string)
+				setINISetting iniFile "Settings" "WriteVrscene" (chkVrscene.checked as string)
 				setINISetting iniFile "Settings" "EmbedTextures" (chkEmbed.checked as string)
 				setINISetting iniFile "Settings" "PreserveInstances" (chkInstances.checked as string)
 				setINISetting iniFile "Settings" "UnwrapMaps" (chkUnwrap.checked as string)
+				setINISetting iniFile "Settings" "Tab" (tabNow as string)
+				setINISetting iniFile "Settings" "MoreExport" (moreExp as string)
+				setINISetting iniFile "Settings" "MoreConvert" (moreCnv as string)
 			)
 			catch()
 		)
@@ -2885,21 +2910,104 @@ global aioli_phys2vray_open   -- entry point called by the macroScript
 					v = getINISetting iniFile "Settings" "AlphaOpacity"; if v != "" do chkAlphaOpacity.checked = (v == "true")
 					v = getINISetting iniFile "Settings" "Linear"; if v != "" do chkLinear.checked = (v == "true")
 					v = getINISetting iniFile "Settings" "ExportFbx"; if v != "" do chkFbx.checked = (v == "true")
-					v = getINISetting iniFile "Settings" "ExportGlb"; if v != "" do chkGlb.checked = (v == "true")
-					v = getINISetting iniFile "Settings" "ExportVrscene"; if v != "" do chkVrscene.checked = (v == "true")
+					-- new keys in 1.9: the defaults changed (.vrscene on, glTF off), the old
+					-- "ExportVrscene" / "ExportGlb" entries must not override them
+					v = getINISetting iniFile "Settings" "WriteGlb"; if v != "" do chkGlb.checked = (v == "true")
+					v = getINISetting iniFile "Settings" "WriteVrscene"; if v != "" do chkVrscene.checked = (v == "true")
 					v = getINISetting iniFile "Settings" "EmbedTextures"; if v != "" do chkEmbed.checked = (v == "true")
 					v = getINISetting iniFile "Settings" "PreserveInstances"; if v != "" do chkInstances.checked = (v == "true")
 					v = getINISetting iniFile "Settings" "UnwrapMaps"; if v != "" do chkUnwrap.checked = (v == "true")
+					v = getINISetting iniFile "Settings" "Tab"; if v == "1" or v == "2" do tabNow = (v as integer)
+					v = getINISetting iniFile "Settings" "MoreExport"; if v != "" do moreExp = (v == "true")
+					v = getINISetting iniFile "Settings" "MoreConvert"; if v != "" do moreCnv = (v == "true")
 				)
 			)
 			catch()
 		)
 
 		----------------------------------------------------------------
+		-- TABS AND "MORE OPTIONS" (1.9)
+		----------------------------------------------------------------
+		-- how many of the folded settings of a tab are off their default value
+		fn changedCount tab =
+		(
+			local n = 0
+			if tab == 1 then
+			(
+				for c in #(chkEmbed, chkInstances, chkUnwrap) do
+					if not c.checked do n += 1
+			)
+			else
+			(
+				if ddlRough.selection != 1 do n += 1
+				for c in #(chkPbrRefl, chkVRayBitmap, chkRandomizer, chkNormalBump, chkWrapNormal, chkFlipGreen, chkAlphaOpacity, chkLinear) do
+					if not c.checked do n += 1
+			)
+			n
+		)
+
+		fn updateMore =
+		(
+			local unfolded = if tabNow == 1 then moreExp else moreCnv
+			local n = changedCount tabNow
+			btnMore.text = (if unfolded then "-  More options" else "+  More options") + \
+				(if n > 0 then ("     (" + (n as string) + " changed)") else "")
+		)
+
+		-- shows the controls of the tab on show, hides the others, sizes the dialog
+		fn showTab =
+		(
+			local ex = (tabNow == 1)
+			local cv = not ex
+			cbExport.checked = ex
+			cbConvert.checked = cv
+			for c in #(lblExpCap, chkFbx, chkVrscene, chkGlb, btnExport) do c.visible = ex
+			for c in #(chkEmbed, chkInstances, chkUnwrap) do c.visible = (ex and moreExp)
+			for c in #(lblCnvCap, btnGo, btnToPhys) do c.visible = cv
+			for c in #(btnReport, lblReport, grpRefl, chkPbrRefl, lblRough, ddlRough, grpMaps, chkVRayBitmap, \
+				chkRandomizer, chkNormalBump, chkWrapNormal, chkFlipGreen, chkAlphaOpacity, chkLinear) do
+				c.visible = (cv and moreCnv)
+			lblStatus.pos = if ex then [10,162] else [10,178]
+			btnMore.pos = if ex then [10,196] else [10,212]
+			local h = if ex then (if moreExp then 290 else 224) else (if moreCnv then 542 else 240)
+			try (aioli_roPhys2Vray.height = h) catch ()
+			-- a hidden control is also disabled: say again what is enabled, in case
+			-- showing it does not bring that back (refreshStatus does the buttons)
+			for c in #(lblExpCap, chkFbx, chkVrscene, chkGlb, chkUnwrap, lblCnvCap, lblReport, grpRefl, chkPbrRefl, lblRough, \
+				ddlRough, grpMaps, chkVRayBitmap, chkNormalBump, chkWrapNormal, chkFlipGreen, chkAlphaOpacity, chkLinear) do
+				c.enabled = true
+			chkRandomizer.enabled = chkVRayBitmap.checked
+			chkEmbed.enabled = chkFbx.checked
+			chkInstances.enabled = chkFbx.checked
+			updateMore()
+			refreshStatus()
+		)
+
+		----------------------------------------------------------------
 		-- HANDLERS
 		----------------------------------------------------------------
-		on chkVRayBitmap changed st do chkRandomizer.enabled = st
+		on cbExport changed st do (tabNow = 1; showTab(); saveSettings())
+		on cbConvert changed st do (tabNow = 2; showTab(); saveSettings())
+		on btnMore pressed do
+		(
+			if tabNow == 1 then moreExp = not moreExp else moreCnv = not moreCnv
+			showTab()
+			saveSettings()
+		)
+
+		on chkVRayBitmap changed st do (chkRandomizer.enabled = st; updateMore())
 		on chkFbx changed st do (chkEmbed.enabled = st; chkInstances.enabled = st)
+		on chkEmbed changed st do updateMore()
+		on chkInstances changed st do updateMore()
+		on chkUnwrap changed st do updateMore()
+		on chkPbrRefl changed st do updateMore()
+		on ddlRough selected i do updateMore()
+		on chkRandomizer changed st do updateMore()
+		on chkNormalBump changed st do updateMore()
+		on chkWrapNormal changed st do updateMore()
+		on chkFlipGreen changed st do updateMore()
+		on chkAlphaOpacity changed st do updateMore()
+		on chkLinear changed st do updateMore()
 
 		on btnReport pressed do
 		(
@@ -2928,10 +3036,10 @@ global aioli_phys2vray_open   -- entry point called by the macroScript
 		on aioli_roPhys2Vray open do
 		(
 			loadSettings()
-			chkRandomizer.enabled = chkVRayBitmap.checked
-			chkEmbed.enabled = chkFbx.checked
-			chkInstances.enabled = chkFbx.checked
-			refreshStatus()
+			-- another tool (fbx2vray) can ask for a tab before it opens this window
+			if aioli_phys2vray_tab == 1 or aioli_phys2vray_tab == 2 do tabNow = aioli_phys2vray_tab
+			aioli_phys2vray_tab = undefined
+			showTab()
 			local cb = "try (aioli_roPhys2Vray.refreshStatus()) catch ()"
 			callbacks.addScript #selectionSetChanged cb id:#aioli_phys2vray
 			callbacks.addScript #sceneUndo cb id:#aioli_phys2vray
@@ -2954,7 +3062,10 @@ global aioli_phys2vray_open   -- entry point called by the macroScript
 	(
 		try (destroyDialog aioli_roPhys2Vray) catch()
 		try (callbacks.removeScripts id:#aioli_phys2vray) catch()
-		createDialog aioli_roPhys2Vray
+		-- the height is the folded EXPORT tab; showTab sets the real one when the
+		-- window opens, and once more here in case the size did not take that early
+		createDialog aioli_roPhys2Vray width:300 height:224
+		try (aioli_roPhys2Vray.showTab()) catch ()
 	)
 )
 
