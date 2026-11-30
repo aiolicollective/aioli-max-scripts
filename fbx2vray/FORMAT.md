@@ -3,6 +3,12 @@
 What fbx2vray reads. One file per FBX, **same name plus `_vray`, same folder**:
 `TABLE_Oak.fbx` → `TABLE_Oak_vray.json`. JSON, UTF-8.
 
+**Sets.** A set exported as one FBX of the whole set plus one FBX per piece
+(`SOFA_Cliff.fbx`, `SOFA_Cliff_02Left.fbx`…) has a single file, the set's
+(`SOFA_Cliff_vray.json`): it holds the materials of every piece. An FBX with no
+file of its own takes the file found by dropping the last `_part` of its name,
+again and again until one exists.
+
 It is written on the Blender side by our exporter (not in this repo), which reads
 the **V-Ray for Blender** node graphs of the scene and its V-Ray lights — what an
 FBX cannot carry. Anything that writes this format can feed fbx2vray.
@@ -57,7 +63,7 @@ read the scene's space).
 |---|---|---|
 | `type` | string | V-Ray plugin name: `BRDFVRayMtl`, `BRDFLight`, `BRDFLayered`, `Mtl2Sided`, `MetaImageTexture`, `TexRemap`, `TexNormalBump`, `UVWGenChannel`… |
 | `mute` | bool | node muted in Blender |
-| `params` | object | plugin parameters by **V-Ray identifier** (`opacity_source`, `uvw_transform`, `fog_mult`…) |
+| `params` | object | plugin parameters by **V-Ray identifier** (`opacity_source`, `uvw_transform`, `refract_thin_walled`…), with the value the **V-Ray for Blender node** holds (see the fog below) |
 | `inputs` | object | parameters and sockets by **V-Ray for Blender interface name** (`Diffuse Color`, `Reflection Glossiness`, `Bump Map`…). A plugged socket is a link object (below); an unplugged one holds its value |
 | `image` | object | `MetaImageTexture` only (below) |
 | `curves` | list | `TexRemap` only: 4 curves (R, G, B, master), each a list of `[x, y, handle]`, handle `"AUTO"` or a type. The curve V-Ray renders |
@@ -65,7 +71,34 @@ read the scene's space).
 
 **Link** (a plugged socket): `{"from": node id, "socket": output socket name}`,
 plus `"multiplier"` (percent) when the socket multiplier is not 100 (not used
-by fbx2vray 1.0).
+by fbx2vray).
+
+**Settings of `BRDFVRayMtl` that are not map slots** (thin-walled refraction,
+fog depth and bias, translucency model, amount, thickness…) are read from
+`inputs` by their interface name (`Refract Thin Walled`, `Fog Bias`,
+`Translucency Type`, `Translucency Amount`, `Illumination Method`,
+`Maximum Thickness`, `Scatter Coeff`, `Scatter Direction`,
+`Light Multiplier`), and from `params` (`refract_thin_walled`, `fog_bias`,
+`translucency`, `translucency_amount`…) when `inputs` does not have them.
+Enumerations (`translucency`: 0 none … 5 volumetric, 6 SSS;
+`translucency_surfaceLighting`: 0 directional, 1 uniform) are the plugin's
+numbers, as a number or as a string.
+
+**Fog depth — read this before writing a file.** fbx2vray needs the *depth* of
+the fog, in centimetres (the distance at which the fog colour is reached). The
+V-Ray plugin has two parameters, `fog_mult` (a multiplier: the inverse of a
+depth) and `fog_depth` (multiplies the depth; 1 unless set). V-Ray for Blender
+shows `fog_mult` as **Depth (cm)**, keeps the depth the user typed in it, and
+inverts it only when it exports the scene. So:
+
+| The file has | Read as |
+|---|---|
+| `inputs["Depth (cm)"]` (a file written from a V-Ray for Blender node; `params.fog_mult` then holds the same depth, and is the one used if the socket is plugged) | depth = `Depth (cm)` × `fog_depth` |
+| no `Depth (cm)`, `params.fog_mult` (a file written from plugin values, a `.vrscene`) | depth = `fog_depth` / `fog_mult` |
+
+`fog_unit_scale_on` false (`Fog Multiplier In Centimeters^-1`): the depth is in
+the units of the source scene (metres) instead of centimetres. Lengths other
+than the fog depth (`translucency_thickness`, dirt radius…) are in metres.
 
 **`image`**
 
@@ -93,15 +126,15 @@ by fbx2vray 1.0).
 | Key | Type | |
 |---|---|---|
 | `name` | string | becomes the 3ds Max node name; a light of this name already under the same parent is not created again |
-| `plugin` | string | `LightSphere`, `LightRectangle`, `LightIES` (rebuilt); `LightMesh` and others are listed, not rebuilt |
-| `bl_type` | string | Blender light type (information) |
+| `plugin` | string or `null` | `LightSphere`, `LightRectangle`, `LightIES` (rebuilt); `LightMesh` and others are listed, not rebuilt. `null`: a Blender light that is not a V-Ray light, rebuilt from `bl_type` and `blender` |
+| `bl_type` | string | Blender light type: `POINT`, `AREA`, `SPOT`, `SUN`. Information for a V-Ray light; for a light without `plugin`, `POINT` and `AREA` are rebuilt, the others listed |
 | `params` | object | plugin parameters by V-Ray identifier |
 | `inputs` | object | by interface name, as for materials; `Color` is the colour V-Ray renders |
-| `blender` | object | `color`, `energy`, `radius`, `shape` (`SQUARE`, `RECTANGLE`, `DISK`, `ELLIPSE`), `size`, `size_y` (metres) |
+| `blender` | object | `color`, `energy` (W, as Blender has it), `radius`, `shape` (`SQUARE`, `RECTANGLE`, `DISK`, `ELLIPSE`), `size`, `size_y` (metres). The shape of a V-Ray rectangle light; everything a light without `plugin` is rebuilt from |
 | `ies` | object | `LightIES`: `path`, `exists`, `relative` |
 | `parent` | string or `null` | parent object name; the light is attached to the node of that name |
 | `parent_type`, `parent_bone` | | Blender parenting (information) |
-| `world`, `in_parent`, `in_root` | 4 × 3 | rows: X axis, Y axis, Z axis, position **in metres**, 3ds Max order, at `frame` |
+| `world`, `in_parent`, `in_root` | 4 × 3 | rows: X axis, Y axis, Z axis, position **in metres**, 3ds Max order, at `frame`. Write all three: fbx2vray places the light in its parent (or the root) with that node's position and rotation in the 3ds Max scene, and works out from `world` the scale the node had in the source |
 | `keys` | list | animated light: `[[frame, rows], …]`, rows in the parent's space |
 | `animated`, `animated_parents` | | Blender animation flags (information; a missing animated parent is reported) |
 | `hidden` | bool | hidden from the render in Blender: created off and hidden |
