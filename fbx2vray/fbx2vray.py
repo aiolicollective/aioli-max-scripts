@@ -1,9 +1,10 @@
 """fbx2vray.py -- 3ds Max (pymxs): rebuilds the exact V-Ray materials and lights of an FBX from its `<name>_vray.json`.
 
 Part of aioli-max-scripts (https://github.com/aiolicollective/aioli-max-scripts), MIT licence.
-Version 1.1 (in test). Written by the /ai.oli collective with AI assistance, 2026-11-02, from the
+Version 1.2 (in test). Written by the /ai.oli collective with AI assistance, 2026-11-02, from the
 script our asset library has used since 2026-10-27. 1.0 was tried in 3ds Max 2026 / V-Ray 7 on seven library
-assets (2026-11-30); 1.1 fixes what that trial showed and is not tried in 3ds Max yet (see NOTES.md).
+assets (2026-11-30); 1.1 fixes what that trial showed, 1.2 adds the summary window shown when a run ends; neither
+is tried in 3ds Max yet (see NOTES.md).
 
 The FBX carries the geometry; the `<name>_vray.json` written next to it by our Blender-side exporter carries
 what an FBX cannot: the V-Ray for Blender node graphs of every material, and the V-Ray lights. This script reads
@@ -14,8 +15,8 @@ The file format is described in FORMAT.md; versions 1 (French keys) and 2 (Engli
 Two actions, from the panel of aioli-fbx2vray.ms (which runs this file again at every click):
   import   pick an FBX: with a `<name>_vray.json` next to it, the FBX is imported and its materials and lights
            rebuilt; a piece of a set (`<set>_<piece>.fbx`) takes the set's `<set>_vray.json`; without any, the
-           FBX is imported, what came in is selected and phys2vray opens (CONVERT TO V-RAY: generic
-           Physical -> VRayMtl).
+           FBX is imported, what came in is selected and phys2vray opens on its CONVERT tab (PHYSICAL -> V-RAY:
+           generic Physical -> VRayMtl).
   apply    pick a `_vray.json`: its materials replace those of the same name on the selection and its children
            (an FBX imported earlier with File > Import). Nothing selected: the whole scene, after a question.
 A V-Ray material with the same name already in the scene: ask, reuse it, or rebuild it from the file
@@ -23,15 +24,17 @@ A V-Ray material with the same name already in the scene: ask, reuse it, or rebu
 Run on its own (Scripting > Run Script), this file does `import`, asking about existing V-Ray materials.
 
 Every property is set through a check: a wrong property name does not stop the run, it is listed in the
-Listener as a "!" line, and the rest goes on.
+Listener as a "!" line, and the rest goes on. When a run ends, a small window sums it up (1.2): what came in,
+what was built, and the lines that deserve a look; the Listener keeps the details.
 """
 import json, math, os, traceback
 import pymxs
 from pymxs import runtime as rt
 
-VERSION = "1.1"
+VERSION = "1.2"
 TOOL = "aioli-fbx2vray"
 WARN = []
+SUMMARY = {}      # what the run did, for the window shown when it ends (1.2); filled as the run goes
 VRAY_MTLS = ("VRayMtl", "VRayLightMtl", "VRayBlendMtl", "VRay2SidedMtl")
 
 
@@ -1052,6 +1055,7 @@ def place_lights(L, nodes, u, piece=False):
         f = lambda v: "[" + ", ".join(f"{x:g}" for x in v) + "]"
         _log(f"  {nm} has scale {f(here)} in this scene and {f(src)} in the source: lights placed at the source's "
              "distances, in scene units, not scaled with it")
+    SUMMARY.update(lights=len(made), lights_there=len(skipped))
     return made
 
 
@@ -1308,7 +1312,8 @@ def apply_materials(V, nodes, mode, existing):
         _log("In the file but not on these objects: " + ", ".join(missing))
     if others:
         _log(f"Not in the file, left as they are ({len(others)}): " + ", ".join(sorted(others))
-             + " -- phys2vray CONVERT TO V-RAY handles Physical Materials")
+             + " -- phys2vray (CONVERT tab, PHYSICAL -> V-RAY) handles Physical Materials")
+    SUMMARY.update(built=len(built), reused=len(reused), others=sorted(others))
 
 
 def check_rendering_space(V):
@@ -1354,6 +1359,10 @@ def import_fbx(fbx):
 def _open_phys2vray(here):
     """the phys2vray of this clone (read from disk, like its button), else the one in memory"""
     p = os.path.join(os.path.dirname(here.rstrip("\\/")), "phys2vray", "aioli-phys2vray.ms") if here else ""
+    try:
+        rt.execute("global aioli_phys2vray_tab = 2")       # phys2vray 1.9 reads it once: it opens on its CONVERT tab
+    except Exception:
+        pass
     if p and os.path.exists(p):
         try:
             rt.fileIn(p); return True
@@ -1376,7 +1385,8 @@ def _materials_work(V, nodes, mode, existing, lights, piece=False):
         if lights and V.get("lights"):
             place_lights(V["lights"], nodes, _units_per_metre(), piece)
         elif V.get("lights"):
-            _log(f"{len(V['lights'].get('lights') or [])} light(s) in the file, not created (option off)")
+            SUMMARY["lights_off"] = len(V["lights"].get("lights") or [])
+            _log(f"{SUMMARY['lights_off']} light(s) in the file, not created (option off)")
 
 
 def find_vray_json(fbx):
@@ -1397,11 +1407,14 @@ def find_vray_json(fbx):
     return None, False
 
 
-def _to_phys2vray(here):
-    if _open_phys2vray(here):
-        _log("phys2vray is open: CONVERT TO V-RAY makes VRayMtl from them (generic match).")
+def _to_phys2vray(here, nodes):
+    """the FBX keeps its Physical Materials: phys2vray is opened for them, and the summary says so"""
+    SUMMARY["physical"] = len(_names_on(nodes))
+    SUMMARY["phys2vray"] = _open_phys2vray(here)
+    if SUMMARY["phys2vray"]:
+        _log("phys2vray is open on its CONVERT tab: PHYSICAL -> V-RAY makes VRayMtl from them (generic match).")
     else:
-        _log("For VRayMtl: phys2vray (aioli-max-scripts), CONVERT TO V-RAY on the selection.")
+        _log("For VRayMtl: phys2vray (aioli-max-scripts), CONVERT tab, PHYSICAL -> V-RAY on the selection.")
 
 
 def _names_on(nodes):
@@ -1415,6 +1428,7 @@ def _names_on(nodes):
 
 
 def run_import(fbx, opts, here=""):
+    SUMMARY.update(action="IMPORT", file=os.path.basename(fbx))
     own = os.path.splitext(fbx)[0] + "_vray.json"
     vj, of_set = find_vray_json(fbx)
     V = None
@@ -1423,6 +1437,7 @@ def run_import(fbx, opts, here=""):
             V = read_vray_json(vj)
         except Exception as e:
             _log(f"{os.path.basename(vj)} not read: {e}")
+            SUMMARY["json_error"] = f"{os.path.basename(vj)} could not be read ({e})"
             if not rt.queryBox(f"{os.path.basename(vj)} could not be read:\n{e}\n\nImport the FBX alone (Physical Materials)?", title=TOOL):
                 _log("Cancelled: nothing imported."); return
     if V is not None and not of_set:
@@ -1436,11 +1451,13 @@ def run_import(fbx, opts, here=""):
             _log(f"  no {os.path.basename(own)}: this is the file of the set, used for its piece {os.path.basename(fbx)}")
     nodes = import_fbx(fbx)
     _log(f"Imported: {os.path.basename(fbx)}, {len(nodes)} node(s)")
+    SUMMARY.update(done=True, action="IMPORT", file=os.path.basename(fbx), nodes=len(nodes),
+                   json=("_vray.json" if not of_set else os.path.basename(vj) + " (its set)") if V is not None else None)
     if nodes:
         rt.select(nodes)
     if V is None:
         _log(f"No {os.path.basename(own)} next to the FBX: Physical Materials of the FBX kept, the new objects are selected.")
-        _to_phys2vray(here)
+        _to_phys2vray(here, nodes)
         return
     if of_set:
         # the set's file was found by the FBX's name only: it acts on the materials this piece carries and on
@@ -1450,19 +1467,22 @@ def run_import(fbx, opts, here=""):
         if not on_piece:
             _log(f"{os.path.basename(vj)} names none of the materials of {os.path.basename(fbx)}: it is not the file of this FBX. "
                  "Nothing changed, Physical Materials kept, the new objects are selected.")
-            _to_phys2vray(here)
+            SUMMARY.update(json=None, not_its_file=os.path.basename(vj))
+            _to_phys2vray(here, nodes)
             return
         others = sorted(n for n in V["materials"] if n not in on_piece)
         V = dict(V, materials={n: V["materials"][n] for n in on_piece})
         mode, existing = resolve(V["materials"], opts.get("existing", "ask"))
         if mode == "cancel":
-            _log("Cancelled: the FBX is imported (an import cannot be undone), its Physical Materials are kept."); return
+            _log("Cancelled: the FBX is imported (an import cannot be undone), its Physical Materials are kept.")
+            SUMMARY.update(cancelled=True, physical=len(_names_on(nodes))); return
         if others:
             _log(f"Materials of the set not on this piece ({len(others)}), left alone: " + ", ".join(others))
     _materials_work(V, nodes, mode, existing, opts.get("lights", True), piece=of_set)
 
 
 def run_apply(path, opts):
+    SUMMARY.update(action="APPLY", file=os.path.basename(path))
     V = read_vray_json(path)
     _log(f"{os.path.basename(path)}: format {V['_read_as']}, {len(V['materials'])} material(s), "
          f"{len((V.get('lights') or {}).get('lights') or [])} light(s)")
@@ -1475,7 +1495,79 @@ def run_apply(path, opts):
     mode, existing = resolve(V["materials"], opts.get("existing", "ask"))
     if mode == "cancel":
         _log("Cancelled: nothing changed."); return
+    SUMMARY.update(done=True, action="APPLY", file=os.path.basename(path), nodes=len(nodes))
     _materials_work(V, nodes, mode, existing, opts.get("lights", True))
+
+
+# =====================================================================================================
+# SUMMARY (1.2) -- what the run did, in a few lines: Listener, and the window of aioli-fbx2vray.ms
+# =====================================================================================================
+
+def summary_parts():
+    """(head, objects, materials, lights, checks): the lines of the summary; `checks` are the ones that deserve a look"""
+    S = SUMMARY
+    is_apply = S.get("action") == "APPLY"
+    head = S.get("file", "")
+    if S.get("json"):
+        head += " + " + S["json"]
+    elif not is_apply:
+        head += ", no _vray.json"
+    objects = f"{S.get('nodes', 0)} " + ("on the selection and its children" if is_apply else "imported")
+    if "built" in S:
+        materials = f"{S['built']} V-Ray built" + (f", {S['reused']} reused" if S.get("reused") else "")
+    elif "physical" in S:
+        materials = f"{S['physical']} Physical, as the FBX brings them"
+    else:
+        materials = "none changed"
+    if "lights" in S:
+        lights = f"{S['lights']} created" + (f", {S['lights_there']} already there" if S.get("lights_there") else "")
+    elif S.get("lights_off"):
+        lights = f"{S['lights_off']} in the .json, not created (option off)"
+    else:
+        lights = "none"
+    checks = []
+    if S.get("stopped"):
+        checks.append(f"The run stopped: {S['stopped']} (see the Listener)")
+    if S.get("json_error"):
+        checks.append(S["json_error"])
+    if S.get("not_its_file"):
+        checks.append(f"{S['not_its_file']} names none of the materials of this FBX: it is not its file")
+    if S.get("cancelled"):
+        checks.append("Cancelled at the question: the FBX is imported, its materials are still Physical")
+    elif "physical" in S:
+        checks.append("No V-Ray materials without a _vray.json. " + (
+            "phys2vray is open on CONVERT: PHYSICAL -> V-RAY makes them (generic match)." if S.get("phys2vray") else
+            "Open phys2vray, CONVERT tab: PHYSICAL -> V-RAY makes them (generic match)."))
+    others = S.get("others") or []
+    if others and is_apply:
+        checks.append(f"{len(others)} other non V-Ray material(s) on these objects are not in the .json: left as they are")
+    elif others:
+        shown = ", ".join(others[:8]) + (f"... and {len(others) - 8} more" if len(others) > 8 else "")
+        checks.append(f"{shown} : not in the .json, not V-Ray, left as they are (phys2vray, CONVERT tab, converts Physical Materials)")
+    checks += WARN
+    return head, objects, materials, lights, checks
+
+
+def show_summary():
+    """the summary in the Listener, and in the window of aioli-fbx2vray.ms when the panel is loaded.
+    Nothing when the run did nothing (cancelled before the import, no file picked)."""
+    if not SUMMARY.get("done"):
+        return
+    head, objects, materials, lights, checks = summary_parts()
+    title = f"{SUMMARY.get('action', 'IMPORT')}  {head}"
+    lines = [f"[{TOOL} {VERSION}] {title}", f"Objects: {objects}", f"Materials: {materials}", f"Lights: {lights}"]
+    if checks:
+        lines.append(f"To check ({len(checks)}):")
+        lines += ["- " + c for c in checks]
+    else:
+        lines.append("Nothing to check.")
+    _log("Summary -- " + " | ".join(lines[1:4]) + f" | {len(checks)} to check")
+    f = _ms_global("aioli_fbx2vray_summary")
+    if f is not None:
+        try:
+            f(title, objects, materials, lights, len(checks), "\r\n".join("- " + c for c in checks), "\r\n".join(lines))
+        except Exception as e:
+            _log(f"summary window not opened ({e}): the lines above say the same")
 
 
 # =====================================================================================================
@@ -1521,6 +1613,7 @@ def _pick(caption, types):
 
 def main():
     del WARN[:]
+    SUMMARY.clear()
     opts = _request()
     try:
         if opts["action"] == "apply":
@@ -1534,9 +1627,11 @@ def main():
     except Exception as e:
         _log(f"stopped: {e}")
         traceback.print_exc()
+        SUMMARY.update(done=True, stopped=str(e))
     finally:
         for a in WARN:
             print("  ! " + a)
+        show_summary()
         try:
             rt.redrawViews()
         except Exception:
