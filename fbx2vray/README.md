@@ -1,10 +1,11 @@
 # fbx2vray
 
-> **In test.** The material and light rebuild has been used since October 2026
-> on our asset library and tried in 3ds Max on a library asset; the panel, the
-> work on an FBX already in the scene and the question about existing V-Ray
-> materials are new in 1.0 and not yet tried in Max. Read the Listener (`F11`)
-> after every run. What is still unverified is listed in [`NOTES.md`](NOTES.md).
+> **In test.** 1.0 was tried in 3ds Max 2026 / V-Ray 7 on seven assets of our
+> library (2026-11-30): materials and lights came in, with four defects. 1.1
+> fixes them and adds three material settings; it is tested outside 3ds Max on
+> the 155 files of the library, **not yet tried in 3ds Max**. Read the Listener
+> (`F11`) after every run. What is still unverified is listed in
+> [`NOTES.md`](NOTES.md).
 
 Import an FBX into 3ds Max with its **exact V-Ray materials and lights**, rebuilt
 from the `<name>_vray.json` written next to it — on import, or on an FBX that is
@@ -22,7 +23,7 @@ matching V-Ray classes, finding the materials by their name.
 - **File format:** [`FORMAT.md`](FORMAT.md) — format 2 (English keys); format 1
   (French keys, our earlier files) is read too
 - **Compatibility:** 3ds Max 2022+ (Python 3), V-Ray 5+. Written for 3ds Max 2026 / V-Ray 7.
-- **Version:** 1.0 — **in test**, see the [changelog](#changelog)
+- **Version:** 1.1 — **in test**, see the [changelog](#changelog)
 
 ---
 
@@ -63,8 +64,17 @@ the last folder used.
   groups, animation, no cameras or lights from the FBX, units automatic), then
   every material named in the file is replaced by its V-Ray rebuild on **all the
   imported objects**, and the file's lights are created.
-- Without: the FBX is imported alone with its Physical Materials, the new objects
-  are selected and phys2vray opens.
+- **A piece of a set.** A set (the modules of a sofa, six pieces of cutlery) has
+  one `_vray.json` for all its pieces and one FBX per piece, named
+  `<set>_<piece>.fbx`. An FBX without a file of its own takes the one of its set:
+  `SOFA_Cliff_02Left.fbx` → `SOFA_Cliff_vray.json` (the name is shortened one
+  `_part` at a time until a file is found; the Listener says which one is used).
+  Such a file acts only on the materials the piece carries: other V-Ray
+  materials of the scene are never rebuilt from it. Only the lights whose
+  parent object is in the piece are created.
+- Without any: the FBX is imported alone with its Physical Materials, the new
+  objects are selected and phys2vray opens. Convert them: in our trial an object
+  left with a Physical Material was missing from the V-Ray GPU render.
 
 **APPLY .JSON TO SELECTION…** — for an FBX imported earlier (File > Import, or
 before the `_vray.json` existed). Pick a `_vray.json`: its materials replace the
@@ -97,6 +107,19 @@ lights hidden in Blender created off and hidden. A light whose name is already
 under the same parent is not created again; a second copy of an asset gets its
 own lights.
 
+Lights are placed **at the distances of the source scene, in scene units**: the
+position and rotation of the parent are used, with the scale it had in the
+source scene, not the one it has in 3ds Max. An FBX root often
+comes in with a scale that is only a unit conversion (100 in a centimetre
+scene); the Listener names such a node. A light the source scaled itself keeps
+that scale.
+
+**Blender lights that are not V-Ray lights** (the flame of a candle left as a
+Blender point light) are created too, as a `VRayLight` in radiant power (W),
+from the Blender colour, power and radius — point lights as a sphere, area
+lights as a rectangle or a disc, with the rule V-Ray for Blender itself uses to
+convert a native light. Spot and sun lights are listed, not created.
+
 The Listener lists what was built, reused, rebuilt, what the file has that the
 objects do not, and every `!` — a property 3ds Max refused, something not
 carried over, a material or light that could not be built (left as it was).
@@ -109,7 +132,7 @@ before importing the FBX alone.
 
 | V-Ray for Blender | 3ds Max |
 |---|---|
-| `BRDFVRayMtl` | `VRayMtl` (diffuse, reflection, glossiness or roughness, Fresnel IOR, metalness, refraction, fog, opacity, self-illumination, coat, sheen, translucency, bump / normal) |
+| `BRDFVRayMtl` | `VRayMtl` (diffuse, reflection, glossiness or roughness, Fresnel IOR, metalness, refraction, thin-walled refraction, fog colour / depth / bias, opacity, self-illumination, coat, sheen, translucency (type, colour, amount, illumination method; thickness, scatter and light multiplier for the older models), bump / normal) |
 | `BRDFLight` | `VRayLightMtl` |
 | `BRDFLayered` | `VRayBlendMtl` |
 | `Mtl2Sided` | `VRay2SidedMtl` |
@@ -122,15 +145,20 @@ before importing the FBX alone.
 | `TexMulti` | `VRayMultiSubTex` |
 | `TexLayeredMax` | `Composite` |
 | `ColorCorrection` | `Color Correction` |
-| `TexOutput`, `TexCombineColor` / `Float`, linear `TexRemap` | `Output` (and `Mix`) |
+| `TexOutput`, `TexCombineColor` / `Float`, linear `TexRemap` | `Output` (and `Mix`); every multiplier goes on **RGB Level** (V-Ray does not multiply by *Output Amount*) |
 | `UVWGenChannel` | tiling and map channel of the map |
 | object / world coordinates | XYZ object (3D maps), planar from object (bitmaps) |
 
-Sizes given in metres (dirt radius, noise size, triplanar size, light sizes) are
-converted to the scene units. Not carried over, and said in the Listener:
-`UVWGenRandomizer`, UV offsets, non-linear `TexRemap` curves, channel rewiring
-in a colour correction. Not carried over and not said: socket multipliers other
-than 100 % (one socket in our 64 files).
+Sizes given in metres (dirt radius, noise size, triplanar size, light sizes,
+translucency thickness) are converted to the scene units. The **fog depth** is
+in centimetres on both sides and set as it is (`refraction_fogDepth`; before
+V-Ray 6, the multiplier, its inverse). Not carried over, and said in the
+Listener: `UVWGenRandomizer`, UV offsets, non-linear `TexRemap` curves, channel
+rewiring in a colour correction, a fog depth driven by a texture, a bitmap's
+own colour multiplier. An inverted `TexOutput` with a multiplier is flagged:
+its order of operations is not confirmed. Not carried
+over and not said: socket multipliers other than 100 %, the subdivision
+modifier of the source (put a TurboSmooth back where it is needed).
 
 **Colours** are set as the linear values of the source scene's rendering space
 (ACEScg in ours, see `rendering_space` in [`FORMAT.md`](FORMAT.md)): right in a
@@ -139,6 +167,24 @@ scene that renders in the same space.
 ---
 
 ## Changelog
+
+- **1.1** (2026-11-30) — in test. After the first trial in 3ds Max (seven
+  library assets):
+  - a piece of a set takes the `_vray.json` of its set (it came in with Physical
+    Materials, which V-Ray GPU does not render);
+  - lights are placed with the position and rotation of their parent, not its
+    scale (under a root imported with scale 100 they were 100 times too far and
+    too big);
+  - Blender lights that are not V-Ray lights are created (they were skipped:
+    "light None not created");
+  - multipliers of `TexCombine*` / `TexOutput` go on **RGB Level**, not on
+    *Output Amount*, which V-Ray ignores (a concrete at × 0.08 rendered almost
+    white);
+  - new on `VRayMtl`: thin-walled refraction, fog depth and bias, translucency
+    amount and illumination method (thickness, scatter and light multiplier
+    for the older models); `TexOutput` clamp;
+  - fog: the value was set as a *multiplier* where the file holds a *depth* —
+    the inverse. It is now set as the depth.
 
 - **1.0** (2026-11-02) — in test. The library's import script, put into this
   repo: panel and macro, APPLY .JSON TO SELECTION for an FBX already in the scene,

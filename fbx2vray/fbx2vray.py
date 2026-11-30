@@ -1,9 +1,9 @@
 """fbx2vray.py -- 3ds Max (pymxs): rebuilds the exact V-Ray materials and lights of an FBX from its `<name>_vray.json`.
 
 Part of aioli-max-scripts (https://github.com/aiolicollective/aioli-max-scripts), MIT licence.
-Version 1.0 (in test). Written by the /ai.oli collective with AI assistance, 2026-11-02, from the
-script our asset library has used since 2026-10-27 (tried in 3ds Max 2026 / V-Ray 7 on a library asset:
-11 materials, 11 lights, dimensions right).
+Version 1.1 (in test). Written by the /ai.oli collective with AI assistance, 2026-11-02, from the
+script our asset library has used since 2026-10-27. 1.0 was tried in 3ds Max 2026 / V-Ray 7 on seven library
+assets (2026-11-30); 1.1 fixes what that trial showed and is not tried in 3ds Max yet (see NOTES.md).
 
 The FBX carries the geometry; the `<name>_vray.json` written next to it by our Blender-side exporter carries
 what an FBX cannot: the V-Ray for Blender node graphs of every material, and the V-Ray lights. This script reads
@@ -13,8 +13,9 @@ The file format is described in FORMAT.md; versions 1 (French keys) and 2 (Engli
 
 Two actions, from the panel of aioli-fbx2vray.ms (which runs this file again at every click):
   import   pick an FBX: with a `<name>_vray.json` next to it, the FBX is imported and its materials and lights
-           rebuilt; without one, the FBX is imported, what came in is selected and phys2vray opens
-           (CONVERT TO V-RAY: generic Physical -> VRayMtl).
+           rebuilt; a piece of a set (`<set>_<piece>.fbx`) takes the set's `<set>_vray.json`; without any, the
+           FBX is imported, what came in is selected and phys2vray opens (CONVERT TO V-RAY: generic
+           Physical -> VRayMtl).
   apply    pick a `_vray.json`: its materials replace those of the same name on the selection and its children
            (an FBX imported earlier with File > Import). Nothing selected: the whole scene, after a question.
 A V-Ray material with the same name already in the scene: ask, reuse it, or rebuild it from the file
@@ -24,11 +25,11 @@ Run on its own (Scripting > Run Script), this file does `import`, asking about e
 Every property is set through a check: a wrong property name does not stop the run, it is listed in the
 Listener as a "!" line, and the rest goes on.
 """
-import json, os, traceback
+import json, math, os, traceback
 import pymxs
 from pymxs import runtime as rt
 
-VERSION = "1.0"
+VERSION = "1.1"
 TOOL = "aioli-fbx2vray"
 WARN = []
 VRAY_MTLS = ("VRayMtl", "VRayLightMtl", "VRayBlendMtl", "VRay2SidedMtl")
@@ -166,6 +167,28 @@ def _set_first(o, props, v, what):
         except Exception:
             continue
     WARN.append(f"{o} : {what} not set ({' / '.join(props)})"); return False
+
+
+def _try_set(o, prop, v):
+    """a property an older V-Ray may not have: True when it was accepted, nothing listed otherwise"""
+    try:
+        setattr(o, prop, v); return True
+    except Exception:
+        return False
+
+
+def _rgb_level(out, v, what):
+    """the multiplier of a map's Output is RGB Level: V-Ray does not multiply by Output Amount (seen in 3ds Max
+    2026 / V-Ray 7, 2026-11-30: a concrete at x 0.08 rendered almost white). Read back, in case 3ds Max clamps it."""
+    v = float(v)
+    if not _set(out, "RGB_Level", v):
+        return
+    try:
+        got = float(out.RGB_Level)
+    except Exception:
+        return
+    if abs(got - v) > 1e-4 * max(1.0, abs(v)):
+        WARN.append(f"{what} : RGB Level {v} kept as {got} by 3ds Max: multiplier to set by hand")
 
 
 def _color(c):
@@ -325,6 +348,10 @@ class Builder:
             self.uv(r, n["inputs"].get("Mapping"))
             if p.get("invert"):
                 _set(r.output, "invert", True)
+            cm, co = p.get("color_mult"), p.get("color_offset")
+            if (isinstance(cm, (list, tuple)) and any(abs(float(x) - 1) > 1e-6 for x in cm[:3])) or \
+               (isinstance(co, (list, tuple)) and any(abs(float(x)) > 1e-6 for x in co[:3])):
+                WARN.append(f"{self.name} / {channel} : colour multiplier / offset of the bitmap itself ({cm}, {co}) not carried over")
         elif t in ("TexCombineFloat", "TexCombineColor"):
             src = n["inputs"].get("Texture")
             r = self.map(src, channel) if isinstance(src, dict) else None
@@ -339,16 +366,19 @@ class Builder:
                     _set(mx, "color1", _color(v if isinstance(v, (list, tuple)) else [v, v, v])); _set(mx, "map2", x)
                     _set(mx, "mixAmount", 100.0 * tm); x = mx
                 r = rt.Output(); r.name = f"{self.name}_{channel}_combine_output"; _set(r, "map1", x)
-                _set(r.output, "output_amount", rm)
+                _rgb_level(r.output, rm, f"{self.name} / {channel}")
                 if p.get("result_invert"):
                     _set(r.output, "invert", True)
+                    if abs(rm - 1) > 1e-6:
+                        WARN.append(f"{self.name} / {channel} : inverted result with a multiplier: order of operations to check")
         elif t == "TexCombineColorLightMtl":
             src = n["inputs"].get("Texture"); m = self.map(src, channel) if isinstance(src, dict) else None
             rm = float(n["inputs"].get("Result Multiplier", 1.0))
             if m is None:
                 r = rt.VRayColor(); _set(r, "color", _color(src if isinstance(src, (list, tuple)) else [1, 1, 1])); _set(r, "rgb_multiplier", rm)
             elif abs(rm - 1) > 1e-6:
-                r = rt.Output(); r.name = f"{self.name}_{channel}_light"; _set(r, "map1", m); _set(r.output, "output_amount", rm)
+                r = rt.Output(); r.name = f"{self.name}_{channel}_light"; _set(r, "map1", m)
+                _rgb_level(r.output, rm, f"{self.name} / {channel}")
             else:
                 r = m
         elif t == "TexOutput":
@@ -358,11 +388,23 @@ class Builder:
             if m is None or neutral:
                 r = m
             else:                     # V-Ray: (x * mult + offset), invert, * output multiplier
+                cmv, cov, omv = float(sum(cm[:3]) / 3), float(sum(co[:3]) / 3), float(sum(om[:3]) / 3)
+                inv = bool(p.get("invert"))
                 r = rt.Output(); r.name = f"{self.name}_{channel}_output"; _set(r, "map1", m)
-                _set(r.output, "RGB_Level", float(sum(cm[:3]) / 3)); _set(r.output, "RGB_Offset", float(sum(co[:3]) / 3))
-                _set(r.output, "invert", bool(p.get("invert"))); _set(r.output, "output_amount", float(sum(om[:3]) / 3))
-                if p.get("invert") and (abs(sum(cm[:3]) / 3 - 1) > 1e-6 or abs(sum(co[:3]) / 3) > 1e-6):
-                    WARN.append(f"{self.name} / {channel} : inverted output with level / offset: order of operations to check")
+                if not inv:           # one Output: x * (mult * output multiplier) + offset * output multiplier
+                    _rgb_level(r.output, cmv * omv, f"{self.name} / {channel}"); _set(r.output, "RGB_Offset", cov * omv)
+                    _set(r.output, "invert", False)
+                else:
+                    _rgb_level(r.output, cmv, f"{self.name} / {channel}"); _set(r.output, "RGB_Offset", cov)
+                    _set(r.output, "invert", True)
+                    if abs(cmv - 1) > 1e-6 or abs(cov) > 1e-6:
+                        WARN.append(f"{self.name} / {channel} : inverted output with level / offset: order of operations to check")
+                    if abs(omv - 1) > 1e-6:      # read as: multiplier after the invert -> an Output of its own
+                        r2 = rt.Output(); r2.name = f"{self.name}_{channel}_output_mult"; _set(r2, "map1", r)
+                        _rgb_level(r2.output, omv, f"{self.name} / {channel}"); r = r2
+                        WARN.append(f"{self.name} / {channel} : inverted output with a multiplier, built as (1 - x) x {omv:g}: order of operations to check")
+                if p.get("output_clamp"):
+                    _set(r.output, "clamp", True)
         elif t == "TexRemap":
             src = n["inputs"].get("Input Color"); m = self.map(src, channel) if isinstance(src, dict) else None
             cv = n.get("curves") or []
@@ -670,10 +712,82 @@ class Builder:
             _set_first(m, ("mult_by_front_diffuse", "multiplyByFrontDiffuse"), True, "multiply by front diffuse")
         return m
 
+    def fog(self, m, b, pr, val):
+        """refraction fog: depth and bias (the colour is set by the caller).
+
+        3ds Max wants the depth, in cm: the distance at which the fog colour is reached (V-Ray 6 and later;
+        before, the multiplier, its inverse). The file can hold it in two ways:
+          - written from a V-Ray for Blender node: the interface value "Depth (cm)" is that depth. The node keeps
+            it in the parameter named fog_mult and inverts it when it exports (plugins/BRDF/BRDFVRayMtl.py of
+            V-Ray for Blender 7.5), so params.fog_mult of such a file is a depth too, not a multiplier;
+          - written from plugin values (a .vrscene), without "Depth (cm)": fog_mult is the plugin's multiplier,
+            and the depth is fog_depth / fog_mult.
+        fog_depth multiplies the depth in both cases (1 in every file so far)."""
+        fd = b.get("Fog Depth", pr.get("fog_depth", 1.0))
+        if isinstance(fd, dict):
+            WARN.append(f"{m.name} : fog depth from a texture not carried over (x 1)"); fd = 1.0
+        fd = float(fd if fd is not None else 1.0)
+        d = b.get("Depth (cm)")
+        if isinstance(d, dict):           # a node-written file: params.fog_mult is the depth typed in the node
+            WARN.append(f"{m.name} : fog depth from a texture not carried over (the node's own value is used)")
+            d = pr.get("fog_mult")
+        if d is not None:
+            depth = float(d) * fd
+        elif pr.get("fog_mult") is not None:
+            fm = float(pr["fog_mult"])
+            depth = fd / fm if fm > 1e-9 else 0.0
+        else:
+            depth = None
+        if depth is not None and depth <= 1e-9:
+            # depth 0 = no absorption in V-Ray for Blender; 3ds Max has no such value
+            WARN.append(f"{m.name} : fog depth 0 (no absorption in the source): depth left as 3ds Max sets it, to check")
+        elif depth is not None:
+            if not val("Fog Multiplier In Centimeters^-1", "fog_unit_scale_on", True):
+                depth *= self.u           # depth in the units of the source scene (metres), not in cm
+                _set_first(m, ("refraction_fogUnitsScale_on", "refraction_fogUnitsScale"), False, "fog in scene units")
+                WARN.append(f"{m.name} : fog depth in scene units, not in cm ({depth}): check it in a render")
+            if not _try_set(m, "refraction_fogDepth", depth):        # before V-Ray 6: the multiplier
+                _set(m, "refraction_fogMult", 1.0 / depth)
+                WARN.append(f"{m.name} : refraction_fogDepth not accepted (V-Ray before 6?): fog multiplier 1 / {depth:g} set instead")
+        _set(m, "refraction_fogBias", float(val("Fog Bias", "fog_bias", 0.0)))
+
+    def translucency(self, m, b, val, model):
+        """what a translucency model needs besides its type and colour: the amount and the illumination method for
+        all, and for the older models only (1 hard, 2 soft, 3 hybrid) thickness, scatter and light multiplier, which
+        the two models V-Ray 6 and later show (5 volumetric, 6 SSS) do not use. Names not confirmed in 3ds Max:
+        several are tried."""
+        am = b.get("Translucency Amount")
+        if isinstance(am, dict):
+            mp = self.map(am, "TranslucencyAmount")
+            if mp is not None:
+                _set_first(m, ("texmap_translucency_amount", "texmap_translucent_amount"), mp, "translucency amount map")
+        else:
+            _set_first(m, ("translucency_amount",), float(val("Translucency Amount", "translucency_amount", 1.0)), "translucency amount")
+        _set_first(m, ("translucency_surfaceLighting", "translucency_illumMethod", "translucency_illuminationMethod"),
+                   int(float(val("Illumination Method", "translucency_surfaceLighting", 0))), "illumination method")
+        if model not in (1, 2, 3):
+            return
+        th = float(val("Maximum Thickness", "translucency_thickness", 1000.0))
+        if th < 1e9:                      # beyond: the plugin's "no limit", 3ds Max keeps its own
+            _set(m, "translucency_thickness", th * self.u)
+        _set_first(m, ("translucency_scatterCoeff", "translucency_scatter_coeff"),
+                   float(val("Scatter Coeff", "translucency_scatter_coeff", 0.0)), "scatter coefficient")
+        _set_first(m, ("translucency_fbCoeff", "translucency_scatterDir", "translucency_scatter_dir"),
+                   float(val("Scatter Direction", "translucency_scatter_dir", 1.0)), "scatter direction")
+        _set_first(m, ("translucency_multiplier", "translucency_lightMult", "translucency_light_mult"),
+                   float(val("Light Multiplier", "translucency_light_mult", 1.0)), "light multiplier")
+
     def vraymtl(self, k=None, name=None):
         k = k or next(x for x, v in self.N.items() if v["type"] == "BRDFVRayMtl")
-        b = self.N[k]["inputs"]
+        b = self.N[k]["inputs"]; pr = self.N[k].get("params", {})
         m = rt.VRayMtl(); m.name = name or self.name
+
+        def val(key, pk, d=None):
+            """a setting that is not a map slot: the interface value, else the plugin parameter, else d"""
+            v = b.get(key)
+            if v is None or isinstance(v, dict):
+                v = pr.get(pk)
+            return d if v is None or isinstance(v, dict) else v
         use_r = bool(b.get("Use Roughness"))
         _set(m, "brdf_useRoughness", use_r)
         _set(m, "brdf_type", int(b.get("BRDF Type", 4)))
@@ -703,6 +817,8 @@ class Builder:
         slot("Refraction Color", "refraction", "texmap_refraction", _color, "Refraction")
         _set(m, "refraction_ior", float(b.get("Refraction IOR", 1.6)))
         slot("Refraction Glossiness", "refraction_glossiness", "texmap_refractionGlossiness", float, "RefractionGlossiness")
+        if val("Refract Thin Walled", "refract_thin_walled", False):
+            _set_first(m, ("refraction_thinWalled", "refraction_thin_walled"), True, "thin-walled refraction")
         op = b.get("Opacity")
         if isinstance(op, dict):
             slot("Opacity", None, "texmap_opacity", None, "Opacity")
@@ -711,12 +827,15 @@ class Builder:
         slot("Self-Illumination Color", "selfIllumination", "texmap_self_illumination", _color, "Emission")
         if b.get("Compensate Camera Exposure"):
             _set_first(m, ("compensate_camera_exposure", "selfIllumination_compensateExposure"), True, "compensate camera exposure")
+        try:
+            tl = int(float(val("Translucency Type", "translucency", 0)))
+        except (TypeError, ValueError):
+            tl = 0
         fc = b.get("Fog Color")
-        if isinstance(fc, dict) or (isinstance(fc, (list, tuple)) and min(float(x) for x in fc[:3]) < 0.999):
+        if isinstance(fc, dict) or (isinstance(fc, (list, tuple)) and min(float(x) for x in fc[:3]) < 0.999) or tl != 0:
+            # with a translucency on, the fog colour and depth are the scatter colour and radius: set even when white
             slot("Fog Color", "refraction_fogColor", "texmap_refraction_fog", _color, "Fog")
-            fm = float(self.N[k]["params"].get("fog_mult", 1.0))
-            _set(m, "refraction_fogMult", fm)
-            WARN.append(f"{m.name} : refraction fog (multiplier {fm}, per cm in V-Ray for Blender): check it in a render")
+            self.fog(m, b, pr, val)
         ca = b.get("Coat Amount", 0)
         if not isinstance(ca, dict) and float(ca) > 0:
             _set(m, "coat_amount", float(ca)); _set(m, "coat_ior", float(b.get("Coat IOR", 1.6)))
@@ -728,9 +847,10 @@ class Builder:
         if isinstance(sh, dict) or (isinstance(sh, (list, tuple)) and max(sh[:3]) > 0):
             slot("Sheen Color", "sheen_color", "texmap_sheen", _color, "Sheen")
             slot("Sheen Glossiness", "sheen_glossiness", "texmap_sheenGlossiness", float, "SheenGlossiness")
-        if str(b.get("Translucency Type", "0")) != "0":
-            _set(m, "translucency_on", int(b.get("Translucency Type")))
+        if tl != 0:
+            _set(m, "translucency_on", tl)
             slot("Translucency Color", "translucency_color", "texmap_translucent", _color, "Translucency")
+            self.translucency(m, b, val, tl)
         v = b.get("Bump Map")
         if isinstance(v, dict):
             nb = self.N[v["from"]]
@@ -757,10 +877,83 @@ def _m3(rows, u):
     return rt.Matrix3(rt.Point3(*a), rt.Point3(*b), rt.Point3(*c), rt.Point3(*(float(x) * u for x in d)))
 
 
+def _inv3(m):
+    (a, b, c), (d, e, f), (g, h, i) = m
+    det = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g)
+    return [[(e * i - f * h) / det, (c * h - b * i) / det, (b * f - c * e) / det],
+            [(f * g - d * i) / det, (a * i - c * g) / det, (c * d - a * f) / det],
+            [(d * h - e * g) / det, (b * g - a * h) / det, (a * e - b * d) / det]]
+
+
+def _source_scale(e, key):
+    """scale of the reference (parent or root) in the source scene, per axis. The file does not write it, but it
+    holds the light's rows in the world and in the reference: reference = inverse(rows in it) x rows in the world."""
+    try:
+        A = _inv3([[float(x) for x in r] for r in e[key][:3]]); W = [[float(x) for x in r] for r in e["world"][:3]]
+        P = [[sum(A[r][k] * W[k][c] for k in range(3)) for c in range(3)] for r in range(3)]
+        s = [math.sqrt(sum(x * x for x in r)) for r in P]
+        return s if all(x > 1e-9 for x in s) else [1.0, 1.0, 1.0]
+    except Exception:
+        return [1.0, 1.0, 1.0]
+
+
+def _reference(n, e, key, seen):
+    """Matrix3 the light's rows (in a parent, or in the root) are multiplied by: where the node is and how it is
+    turned in this scene, with the scale it had in the source, not the one it has here.
+
+    A root imported from an FBX can carry a scale that is only a unit conversion (100 on our library's roots in a
+    cm scene, 2026-11-30): multiplying the rows by the node's transform as it is put the lights 100 times too far
+    and made them 100 times too big. The rows are already in scene units; only position and rotation are taken."""
+    tm = n.transform
+    try:
+        rows = [[float(r.x), float(r.y), float(r.z)] for r in (tm.row1, tm.row2, tm.row3, tm.row4)]
+    except Exception as ex:
+        if ("unread", str(n.name)) not in seen:
+            seen[("unread", str(n.name))] = True
+            WARN.append(f"transform of {n.name} not read ({ex}): its lights are placed with it as it is, check their distance")
+        return tm
+    here = [math.sqrt(sum(x * x for x in r)) for r in rows[:3]]
+    src = _source_scale(e, key)
+    if any(h < 1e-9 for h in here):
+        WARN.append(f"{e['name']} : {n.name} has a zero scale: placed in the world"); return rt.Matrix3(1)
+    if any(abs(h / s - 1) > 1e-3 for h, s in zip(here, src)):
+        seen.setdefault(str(n.name), (here, src))
+    axes = [[x / h * s for x in r] for r, h, s in zip(rows[:3], here, src)]
+    return rt.Matrix3(rt.Point3(*axes[0]), rt.Point3(*axes[1]), rt.Point3(*axes[2]), rt.Point3(*rows[3]))
+
+
+def _native_light(e, u):
+    """a Blender light that is not a V-Ray one (no plugin, e.g. the flame of a candle): a VRayLight from its
+    Blender values, by the rule V-Ray for Blender itself uses to convert a native light (7.5,
+    exporting/light_convert.py): radiant power in W = energy x mean of the colour x 1.46, colour brought back
+    under 1, not seen by the camera. Point -> sphere of the light's radius; area -> rectangle or disc."""
+    bl = e.get("blender") or {}; kind = e.get("bl_type")
+    if kind not in ("POINT", "AREA"):
+        return None, f"Blender light of type {kind} not created (point and area lights only)"
+    if bl.get("energy") is None:
+        return None, "Blender light without its values (blender.energy) not created"
+    col = [max(0.0, float(x)) for x in (bl.get("color") or [1, 1, 1])[:3]]
+    power = float(bl["energy"]) * (sum(col) / 3.0) * 1.46
+    peak = max(col + [1.0])
+    l = rt.VRayLight()
+    if kind == "POINT":
+        _set(l, "type", 2); _set(l, "size0", max(float(bl.get("radius") or 0.0), 0.001) * u)      # 1 mm at least
+    else:
+        disc = bl.get("shape") in ("DISK", "ELLIPSE")
+        tx = float(bl.get("size", 1.0)); ty = tx if bl.get("shape") in ("SQUARE", "DISK") else float(bl.get("size_y", tx))
+        _set(l, "type", 4 if disc else 0); _set(l, "size0", tx / 2 * u)
+        if not disc:
+            _set(l, "size1", ty / 2 * u)
+    _set(l, "multiplier", power); _set(l, "normalizeColor", 3)        # 3: radiant power (W)
+    _set(l, "invisible", True)
+    return l, [c / peak for c in col]
+
+
 def make_light(e, u):
     P = e.get("inputs", {}); p = e.get("params", {}); bl = e.get("blender", {})
     pg = e.get("plugin")
     val = lambda key, k, d=None: P.get(key, p.get(k, d)) if not isinstance(P.get(key), dict) else p.get(k, d)
+    c = P.get("Color", p.get("color", [1, 1, 1]))
     if pg in ("LightSphere", "LightRectangle"):
         l = rt.VRayLight()
         if pg == "LightSphere":
@@ -803,11 +996,16 @@ def make_light(e, u):
         _set_first(l, ("use_light_shape", "soft_shadows"), int(val("Soft Shadows", "soft_shadows", 1)), "soft shadows (light shape)")
         _set(l, "area_speculars", bool(val("Area Speculars", "area_speculars", True)))
         on = "enabled"
+    elif not pg:                       # a Blender light V-Ray for Blender does not hold as a V-Ray light
+        l, c = _native_light(e, u)
+        if l is None:
+            WARN.append(f"{e['name']} : {c}")
+            return None, None
+        on = "on"
     else:
         WARN.append(f"{e['name']} : light {pg} not created" + (" (LightMesh without geometry)" if pg == "LightMesh" else ""))
         return None, None
     l.name = e["name"]
-    c = P.get("Color", p.get("color", [1, 1, 1]))
     if isinstance(c, dict):
         WARN.append(f"{e['name']} : colour from a texture not carried over (white)"); c = [1, 1, 1]
     _set(l, "color", _color(c))
@@ -819,14 +1017,18 @@ def make_light(e, u):
     return l, on
 
 
-def place_lights(L, nodes, u):
-    """the file's lights, placed in their parent (same name among `nodes`) or relative to the root"""
+def place_lights(L, nodes, u, piece=False):
+    """the file's lights, placed in their parent (same name among `nodes`) or relative to the root.
+    piece: `nodes` are one piece of the set the file describes; only the lights of this piece (parent among
+    `nodes`) are created, the others belong to pieces that are not here."""
     names = {str(d.name): d for d in nodes}
-    made, skipped = [], []
+    made, skipped, elsewhere, scaled = [], [], [], {}
     root = names.get(L.get("root"))
     top = None
     for e in L.get("lights") or []:
         par = names.get(e.get("parent")) if e.get("parent") else None
+        if piece and par is None:
+            elsewhere.append(e["name"]); continue
         # already there = same name under the same parent (a second copy of an asset gets its own lights)
         if par is not None:
             there = any(str(c.name) == e["name"] for c in par.children)
@@ -837,17 +1039,23 @@ def place_lights(L, nodes, u):
         if there:
             skipped.append(e["name"]); continue
         try:
-            made.append(_one_light(e, L, par, root, u))
+            made.append(_one_light(e, L, par, root, u, scaled))
         except Exception as ex:
             WARN.append(f"{e.get('name')} : light not created ({ex})")
     made = [m for m in made if m]
     _log(f"Lights created: {len(made)}" + (": " + ", ".join(made) if made else ""))
     if skipped:
         _log("Lights already under their parent (not created again): " + ", ".join(skipped))
+    if elsewhere:
+        _log(f"Lights of the set whose parent is not in this piece (not created, {len(elsewhere)}): " + ", ".join(elsewhere))
+    for nm, (here, src) in sorted((k, v) for k, v in scaled.items() if isinstance(k, str)):
+        f = lambda v: "[" + ", ".join(f"{x:g}" for x in v) + "]"
+        _log(f"  {nm} has scale {f(here)} in this scene and {f(src)} in the source: lights placed at the source's "
+             "distances, in scene units, not scaled with it")
     return made
 
 
-def _one_light(e, L, par, root, u):
+def _one_light(e, L, par, root, u, scaled):
     l, on = make_light(e, u)
     if l is None:
         return None
@@ -855,21 +1063,25 @@ def _one_light(e, L, par, root, u):
         WARN.append(f"{e['name']} : parent {e['parent']} not found: placed relative to the root")
     with pymxs.attime(int(L.get("frame", 0))):
         if par is not None and e.get("in_parent"):
-            l.transform = _m3(e["in_parent"], u) * par.transform
+            l.transform = _m3(e["in_parent"], u) * _reference(par, e, "in_parent", scaled)
         elif root is not None and e.get("in_root"):
-            l.transform = _m3(e["in_root"], u) * root.transform
+            l.transform = _m3(e["in_root"], u) * _reference(root, e, "in_root", scaled)
         else:
             l.transform = _m3(e["world"], u)
         if par is not None:
             l.parent = par
-    if e.get("keys"):
+    if e.get("keys") and par is None and e.get("parent"):
+        WARN.append(f"{e['name']} : its {len(e['keys'])} keys are in the missing parent's space: not set, the light stays where it is at frame {L.get('frame', 0)}")
+    elif e.get("keys"):
         with pymxs.animate(True):
             for f, rows in e["keys"]:
                 with pymxs.attime(int(f)):
-                    l.transform = _m3(rows, u) * (par.transform if par is not None else rt.Matrix3(1))
+                    l.transform = _m3(rows, u) * (_reference(par, e, "in_parent", scaled) if par is not None else rt.Matrix3(1))
     if e.get("animated_parents") and par is None:
         WARN.append(f"{e['name']} : animated parent missing, the light will not follow it")
-    return f"{e['name']} [{rt.classOf(l)}]" + (" (off, hidden)" if e.get("hidden") else "") + (f" ({len(e['keys'])} keys)" if e.get("keys") else "")
+    return (f"{e['name']} [{rt.classOf(l)}]" + (" (native Blender light)" if not e.get("plugin") else "")
+            + (" (off, hidden)" if e.get("hidden") else "")
+            + (f" ({len(e['keys'])} keys)" if e.get("keys") and not (par is None and e.get("parent")) else ""))
 
 
 # =====================================================================================================
@@ -1097,7 +1309,6 @@ def apply_materials(V, nodes, mode, existing):
     if others:
         _log(f"Not in the file, left as they are ({len(others)}): " + ", ".join(sorted(others))
              + " -- phys2vray CONVERT TO V-RAY handles Physical Materials")
-    return made
 
 
 def check_rendering_space(V):
@@ -1157,44 +1368,98 @@ def _open_phys2vray(here):
     return False
 
 
-def _materials_work(V, nodes, mode, existing, lights):
+def _materials_work(V, nodes, mode, existing, lights, piece=False):
+    """materials then lights, in one undo. piece: `nodes` are one piece of the set the file describes"""
     check_rendering_space(V)
     with pymxs.undo(True, TOOL):
         apply_materials(V, nodes, mode, existing)
         if lights and V.get("lights"):
-            place_lights(V["lights"], nodes, _units_per_metre())
+            place_lights(V["lights"], nodes, _units_per_metre(), piece)
         elif V.get("lights"):
             _log(f"{len(V['lights'].get('lights') or [])} light(s) in the file, not created (option off)")
 
 
+def find_vray_json(fbx):
+    """(path, of_set): the FBX's own `<name>_vray.json`; failing that, the one of the set it is a piece of.
+    A set has one `_vray.json` for all its pieces and one FBX per piece, `<set>_<piece>.fbx`
+    (`SOFA_Cliff_02Left.fbx` -> `SOFA_Cliff_vray.json`): the name is shortened one `_part` at a time until a
+    file is found. (None, False) when there is none: the FBX then comes in with its Physical Materials."""
+    base = os.path.splitext(fbx)[0]
+    own = base + "_vray.json"
+    if os.path.exists(own):
+        return own, False
+    folder, stem = os.path.split(base)
+    while "_" in stem:
+        stem = stem.rsplit("_", 1)[0]
+        p = os.path.join(folder, stem + "_vray.json")
+        if stem and os.path.exists(p):
+            return p, True
+    return None, False
+
+
+def _to_phys2vray(here):
+    if _open_phys2vray(here):
+        _log("phys2vray is open: CONVERT TO V-RAY makes VRayMtl from them (generic match).")
+    else:
+        _log("For VRayMtl: phys2vray (aioli-max-scripts), CONVERT TO V-RAY on the selection.")
+
+
+def _names_on(nodes):
+    """names of the materials (and sub-materials) on `nodes`"""
+    out = set()
+    for o in nodes:
+        m = o.material
+        if m is not None:
+            out.update(str(x.name) for x in _top_and_subs(m))
+    return out
+
+
 def run_import(fbx, opts, here=""):
-    vj = os.path.splitext(fbx)[0] + "_vray.json"
+    own = os.path.splitext(fbx)[0] + "_vray.json"
+    vj, of_set = find_vray_json(fbx)
     V = None
-    if os.path.exists(vj):
+    if vj is not None:
         try:
             V = read_vray_json(vj)
         except Exception as e:
             _log(f"{os.path.basename(vj)} not read: {e}")
             if not rt.queryBox(f"{os.path.basename(vj)} could not be read:\n{e}\n\nImport the FBX alone (Physical Materials)?", title=TOOL):
                 _log("Cancelled: nothing imported."); return
-    if V is not None:
+    if V is not None and not of_set:
         mode, existing = resolve(V["materials"], opts.get("existing", "ask"))
         if mode == "cancel":
             _log("Cancelled: nothing imported."); return
+    if V is not None:
         _log(f"{os.path.basename(vj)}: format {V['_read_as']}, {len(V['materials'])} material(s), "
              f"{len((V.get('lights') or {}).get('lights') or [])} light(s)")
+        if of_set:
+            _log(f"  no {os.path.basename(own)}: this is the file of the set, used for its piece {os.path.basename(fbx)}")
     nodes = import_fbx(fbx)
     _log(f"Imported: {os.path.basename(fbx)}, {len(nodes)} node(s)")
     if nodes:
         rt.select(nodes)
     if V is None:
-        _log(f"No {os.path.basename(vj)} next to the FBX: Physical Materials of the FBX kept, the new objects are selected.")
-        if _open_phys2vray(here):
-            _log("phys2vray is open: CONVERT TO V-RAY makes VRayMtl from them (generic match).")
-        else:
-            _log("For VRayMtl: phys2vray (aioli-max-scripts), CONVERT TO V-RAY on the selection.")
+        _log(f"No {os.path.basename(own)} next to the FBX: Physical Materials of the FBX kept, the new objects are selected.")
+        _to_phys2vray(here)
         return
-    _materials_work(V, nodes, mode, existing, opts.get("lights", True))
+    if of_set:
+        # the set's file was found by the FBX's name only: it acts on the materials this piece carries and on
+        # nothing else. So the FBX comes in first, and existing V-Ray materials are asked about for those names only
+        # (a material of the set that is not on the piece, or of another family, is neither rebuilt nor merged).
+        on_piece = sorted(n for n in _names_on(nodes) if n in V["materials"])
+        if not on_piece:
+            _log(f"{os.path.basename(vj)} names none of the materials of {os.path.basename(fbx)}: it is not the file of this FBX. "
+                 "Nothing changed, Physical Materials kept, the new objects are selected.")
+            _to_phys2vray(here)
+            return
+        others = sorted(n for n in V["materials"] if n not in on_piece)
+        V = dict(V, materials={n: V["materials"][n] for n in on_piece})
+        mode, existing = resolve(V["materials"], opts.get("existing", "ask"))
+        if mode == "cancel":
+            _log("Cancelled: the FBX is imported (an import cannot be undone), its Physical Materials are kept."); return
+        if others:
+            _log(f"Materials of the set not on this piece ({len(others)}), left alone: " + ", ".join(others))
+    _materials_work(V, nodes, mode, existing, opts.get("lights", True), piece=of_set)
 
 
 def run_apply(path, opts):
