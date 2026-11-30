@@ -3,7 +3,8 @@
 > **In test.** 1.0 was tried in 3ds Max 2026 / V-Ray 7 on seven assets of our
 > library (2026-11-30): materials and lights came in, with four defects. 1.1
 > fixes them and adds three material settings; it is tested outside 3ds Max on
-> the 155 files of the library, **not yet tried in 3ds Max**. Read the Listener
+> the 155 files of the library, **not yet tried in 3ds Max**. 1.2 adds the
+> summary window, **not tried in 3ds Max either**. Read the Listener
 > (`F11`) after every run. What is still unverified is listed in
 > [`NOTES.md`](NOTES.md).
 
@@ -23,7 +24,7 @@ matching V-Ray classes, finding the materials by their name.
 - **File format:** [`FORMAT.md`](FORMAT.md) — format 2 (English keys); format 1
   (French keys, our earlier files) is read too
 - **Compatibility:** 3ds Max 2022+ (Python 3), V-Ray 5+. Written for 3ds Max 2026 / V-Ray 7.
-- **Version:** 1.1 — **in test**, see the [changelog](#changelog)
+- **Version:** 1.2 — **in test**, see the [changelog](#changelog)
 
 ---
 
@@ -36,7 +37,8 @@ matching V-Ray classes, finding the materials by their name.
 | Use it for | FBX from our V-Ray for Blender scenes and library | any other FBX; and the way back (V-Ray → Blender) |
 
 They work together: IMPORT FBX without a `_vray.json` imports the FBX, selects
-what came in and opens phys2vray, one click away from CONVERT TO V-RAY.
+what came in and opens phys2vray on its CONVERT tab, one click away from
+PHYSICAL -> V-RAY.
 
 ---
 
@@ -58,6 +60,12 @@ the last folder used.
 ---
 
 ## Use
+
+**When a run ends, a small window sums it up** (1.2): the file, three lines
+(objects, materials, lights), then only what deserves a look — the `!` lines of
+the Listener, and the materials that are still not V-Ray. It does not block:
+leave it open or close it, the next run replaces it. COPY puts the summary on
+the clipboard. The Listener keeps the details.
 
 **IMPORT FBX…** — pick an FBX.
 - With `<name>_vray.json` next to it: the FBX is imported (no dialog: smoothing
@@ -168,6 +176,9 @@ scene that renders in the same space.
 
 ## Changelog
 
+- **1.2** (2026-11-30) — in test. A summary window when IMPORT or APPLY ends
+  (see [Use](#use)); phys2vray 1.9 is opened on its CONVERT tab when the FBX has
+  no `_vray.json`. The materials and lights are built by the code of 1.1.
 - **1.1** (2026-11-30) — in test. After the first trial in 3ds Max (seven
   library assets):
   - a piece of a set takes the `_vray.json` of its set (it came in with Physical
