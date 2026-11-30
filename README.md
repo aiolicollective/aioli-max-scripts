@@ -111,9 +111,10 @@ buttons in place, working. `clonelayers` and `sunpos` are at **v1.0**, `ratiomas
 being tried on real Blender imports and corrected as we go. Its
 [`NOTES.md`](phys2vray/NOTES.md) lists what is still unverified.
 
-`fbx2vray` is at **v1.0, in test**: its material and light rebuild has served
-our asset library since October 2026; the panel and the work on an FBX already in
-the scene are new — see [`fbx2vray/NOTES.md`](fbx2vray/NOTES.md).
+`fbx2vray` is at **v1.1, in test**: 1.0 was tried in 3ds Max on seven assets
+of our library; 1.1 fixes what that trial showed (set pieces, light placement,
+multipliers, fog) and is not tried in 3ds Max yet — see
+[`fbx2vray/NOTES.md`](fbx2vray/NOTES.md).
 
 `sunpos` has 47 automated tests covering the maths and the CLI, but its `pymxs`
 layer has not been exercised end to end in Max yet — see

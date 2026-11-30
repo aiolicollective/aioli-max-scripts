@@ -7,7 +7,7 @@
 	FBX imported earlier too: the materials are found by their name.
 
 	Author   : /ai.oli collective
-	Version  : 1.0 (in test)
+	Version  : 1.1 (in test)
 	Compat.  : 3ds Max 2022+ (Python 3, pymxs) with V-Ray 5+. Written for
 	           3ds Max 2026 / V-Ray 7.
 	Usage    : Scripting > Run Script, or drag & drop into 3ds Max. The script
@@ -15,8 +15,9 @@
 	           "aiolicollective", action "fbx2vray".
 
 	IMPORT FBX...      with a <name>_vray.json next to the FBX: import, then
-	                   V-Ray materials and lights from the file. Without one:
-	                   import, the new objects selected, phys2vray opened
+	                   V-Ray materials and lights from the file. A piece of a
+	                   set (<set>_<piece>.fbx) takes <set>_vray.json. Without
+	                   any: import, the new objects selected, phys2vray opened
 	                   (CONVERT TO V-RAY, generic Physical -> VRayMtl).
 	APPLY .JSON...     the file's materials replace those of the same name on
 	                   the selection and its children (nothing selected: the
@@ -88,12 +89,12 @@ global aioli_fbx2vray_answer
 	------------------------------------------------------------------------
 	-- PANEL
 	------------------------------------------------------------------------
-	rollout aioli_roFbx2Vray "aioli-fbx2vray 1.0" width:300
+	rollout aioli_roFbx2Vray "aioli-fbx2vray 1.1" width:300
 	(
 		group "FBX + _vray.json"
 		(
 			button btnImport "IMPORT FBX..." width:272 height:30 \
-				tooltip:"Imports an FBX. With its <name>_vray.json next to it: V-Ray materials and lights\nrebuilt from the file. Without: the FBX alone, its objects selected, phys2vray opened."
+				tooltip:"Imports an FBX. With its <name>_vray.json next to it (or the one of its set, for a piece):\nV-Ray materials and lights rebuilt from the file. Without: the FBX alone, its objects selected, phys2vray opened."
 			button btnApply "APPLY .JSON TO SELECTION..." width:272 height:30 \
 				tooltip:"For an FBX already in the scene: the materials of a _vray.json replace those\nof the same name on the selection and its children (nothing selected: the whole scene)."
 		)
