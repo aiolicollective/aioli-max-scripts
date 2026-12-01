@@ -1,7 +1,8 @@
 # phys2vray
 
 > **In test.** Written without a 3ds Max at hand, now being tried on real
-> Blender imports and corrected as we go. Run **REPORT** first, read the
+> Blender imports and corrected as we go. Run **REPORT** first (CONVERT tab,
+> *More options*), read the
 > Listener (`F11`) after every run, and expect changes on `git pull`. What is
 > still unverified is listed in [`NOTES.md`](NOTES.md).
 
@@ -25,7 +26,7 @@ materials instead of a correspondence; without one, it hands over to this tool.
 - **File:** `aioli-phys2vray.ms` — single file, no dependency
 - **Compatibility:** 3ds Max 2017+ (Physical Material), V-Ray 5+ (metalness,
   roughness mode, coat, sheen). Written for 3ds Max 2026 / V-Ray 7.
-- **Version:** 1.8 — **in test**, see [`NOTES.md`](NOTES.md) and the [changelog](#changelog)
+- **Version:** 1.9 — **in test**, see [`NOTES.md`](NOTES.md) and the [changelog](#changelog)
 
 ---
 
@@ -55,15 +56,30 @@ and you just drag the `.ms` in once more — see the
 
 Settings are remembered between sessions in an `.ini` in `getDir #plugcfg`.
 
+### The panel (1.9)
+
+Two tabs, and the tab you left is the one that opens next time:
+
+- **EXPORT** — V-Ray → Blender. Three boxes (FBX, `.vrscene`, glTF) and one
+  button, **EXPORT SELECTION…**. It writes files; the scene is left as it was.
+- **CONVERT** — changes the materials in the scene, one undo each:
+  **PHYSICAL -> V-RAY** (called *CONVERT TO V-RAY* until 1.8) and
+  **V-RAY -> PHYSICAL** (called *CONVERT IN SCENE* until 1.8).
+
+The settings that rarely change are folded under **+ More options** on each
+tab; folded, the button says how many of them are off their default value
+(*1 changed*). REPORT is there too, on the CONVERT tab.
+
 ---
 
 ## Use
 
 1. Select the imported objects. The panel counts the Physical Materials found on
    them, including inside Multi/Sub-Object materials.
-2. **REPORT** — prints to the MAXScript Listener (`F11`) what each Physical holds
-   (values, maps, bitmap files) and what CONVERT would do with it. Changes nothing.
-3. **CONVERT TO V-RAY** — builds the VRayMtl, swaps it in, in a single undo. Every
+2. **REPORT** (CONVERT tab, *More options*) — prints to the MAXScript Listener
+   (`F11`) what each Physical holds (values, maps, bitmap files) and what the
+   conversion would do with it. Changes nothing.
+3. **PHYSICAL -> V-RAY** (CONVERT tab) — builds the VRayMtl, swaps it in, in a single undo. Every
    step is logged in the Listener, with a `!` in front of anything that needs a look.
 
 A material is replaced **wherever it is used**, the way the material editor
@@ -160,14 +176,14 @@ a Physical slot is listed by name in the Listener — nothing is dropped silentl
 ## V-Ray → Physical (exports to Blender)
 
 FBX and glTF exporters know the Physical Material, Bitmaps and Normal Bumps, not
-V-Ray's classes: a VRayMtl reaches Blender without its textures. The lower part
-of the panel converts the other way.
+V-Ray's classes: a VRayMtl reaches Blender without its textures. The EXPORT
+tab, and V-RAY -> PHYSICAL on the CONVERT tab, convert the other way.
 
 - **EXPORT SELECTION…** — asks for a file name, gives the selected objects
   Physical Materials **for the export only**, writes the `.fbx` and / or `.glb`
   (same name, same folder), then gives every object its own material back. The
   scene is left as it was: nothing to undo, nothing to save.
-- **CONVERT IN SCENE** — replaces the VRayMtl of the selection with Physical
+- **V-RAY -> PHYSICAL** (CONVERT tab) — replaces the VRayMtl of the selection with Physical
   Materials in the scene, wherever they are used (it asks first if objects
   outside the selection share them), in a single undo. Export yourself, Ctrl+Z
   to go back.
@@ -213,11 +229,11 @@ of the panel converts the other way.
 
 | Control | Effect |
 |---|---|
-| FBX / glTF binary (.glb) | Which files EXPORT writes. glTF needs 3ds Max 2023+; Blender rebuilds a full Principled BSDF from it (roughness, metalness, normal, alpha), more faithfully than from an FBX. |
+| FBX / glTF (.glb) | Which files EXPORT writes. glTF is unticked by default since 1.9 (we export FBX + `.vrscene`); it needs 3ds Max 2023+; Blender rebuilds a full Principled BSDF from it (roughness, metalness, normal, alpha), more faithfully than from an FBX. |
 | Embed textures in the FBX | Embed Media: the `.fbx` carries its textures and Blender unpacks them. The FBX exporter's own setting is put back afterwards. The other FBX settings are the exporter's current ones. |
 | Keep instances in the FBX | Preserve Instances (on by default): instanced objects share one mesh in the `.fbx`, and Blender imports them as linked meshes. Off, every object gets its own copy — a scene of 77 instanced objects came into Blender as 77 meshes. The exporter's own setting is put back afterwards. |
 | Plug the texture found inside other maps | See above. |
-| .vrscene (V-Ray for Blender) | Also writes a `.vrscene` of the selection, see below. Off by default. |
+| .vrscene | Also writes a `.vrscene` of the selection for V-Ray for Blender, see below. On by default since 1.9. |
 
 ### .vrscene for V-Ray for Blender (1.7)
 
@@ -235,7 +251,7 @@ V-Ray's own exporter (`vrayExportVRScene … exportSelectionOnly:true`):
   them back, and V-Ray materials go in as they are;
 - **Physical Materials** are the exception (1.7.2): V-Ray's exporter does not
   write them (its log says *Unsupported material*), so for the export only they
-  become the VRayMtl that CONVERT TO V-RAY would make, inside a Multi/Sub-Object
+  become the VRayMtl that PHYSICAL -> V-RAY would make, inside a Multi/Sub-Object
   or a blend too. The scene keeps its Physicals. One difference: a data map
   that stays a Bitmap is not reloaded linear, since that would change the scene
   (the log says how many);
@@ -257,6 +273,14 @@ and how long each file took to write.
 
 ## Changelog
 
+- **1.9** — The panel, nothing else: the conversions are the code of 1.8.
+  Two tabs, **EXPORT** (opens first) and **CONVERT**; the settings that rarely
+  change are folded under *More options*, REPORT with them. *CONVERT TO V-RAY*
+  is now **PHYSICAL -> V-RAY** and *CONVERT IN SCENE* is **V-RAY -> PHYSICAL**.
+  `.vrscene` is ticked by default and glTF unticked (new `.ini` keys: boxes
+  remembered by an older version do not override the new defaults; tick glTF
+  once and it stays ticked). Another tool can ask for a tab: fbx2vray opens
+  this one on CONVERT.
 - **1.8** — Asked for after the MCA animation pilot (Max → FBX → Blender).
   The FBX keeps the instances of the selection (*Keep instances in the FBX*,
   on by default; the exporter's own setting is put back after). The log counts
