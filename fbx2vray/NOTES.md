@@ -5,6 +5,9 @@ changing something that looks odd: it may be a fix.
 
 ## Status: in test
 
+- **1.2 (2026-11-30)**: the summary window. Checked outside 3ds Max against a fake `pymxs` (ten runs: own file,
+  no file, piece of a set, cancel, reuse, unreadable file, import refused, APPLY, no panel, nothing picked);
+  **not tried in 3ds Max** (questions 16 and 17). The materials and lights are built by the code of 1.1.
 - **1.0 tried in 3ds Max 2026 / V-Ray 7 (2026-11-30, victor.oli)**, IMPORT FBX
   on seven assets of our library, scene in centimetres: no Python error;
   materials built for six assets (19 `VRayMtl` and `VRayLightMtl`), the 11
@@ -84,6 +87,8 @@ changing something that looks odd: it may be a fix.
 | 13 | `node.transform.row1` … `row4` read from Python: if 3ds Max refuses, a `!` line says so and the light is placed with the transform as it is (the 1.0 behaviour). | `_reference` |
 | 14 | Native lights: `VRayLight` sphere in radiant power — is a 0.044 W candle flame as bright as in the Blender render after V-Ray for Blender's own conversion? A point light of radius 0 gets 1 mm. | `_native_light` |
 | 15 | Lights 1.0 placed 100 times too far are not repaired by a second run: same name under the same parent = already there. Delete them first. | `place_lights` |
+| 16 | 1.2, the summary window: called from Python at the end of the run, does the non-modal `createDialog` open and stay? Does the read-only multi-line `edittext` wrap long lines and break on `\r\n` (one line break, not two)? Is it placed to the right of the panel (`GetDialogPos` + 316)? | `show_summary`, `aioli_fbx2vray_summary` |
+| 17 | 1.2: `rt.execute("global aioli_phys2vray_tab = 2")` before phys2vray is opened: does phys2vray 1.9 open on CONVERT? | `_open_phys2vray` |
 
 ## Design decisions (do not undo without a reason)
 
@@ -202,6 +207,25 @@ depth 600 cm got a multiplier of 600. 1.1 sets `refraction_fogDepth`, and reads
 plugin values (a file written from a `.vrscene`, no "Depth (cm)") as
 `fog_depth / fog_mult`. See FORMAT.md. With a translucency on, colour and depth
 are set even when the colour is white: they are the scatter colour and radius.
+
+### The summary window (1.2)
+
+Asked for by victor.oli (2026-11-30): until then a run said nothing on screen,
+everything was in the Listener. `fbx2vray.py` fills a `SUMMARY` dictionary as
+the run goes and hands five things to `aioli_fbx2vray_summary` (in the `.ms`,
+like the Reuse / Rebuild question): the file, objects, materials, lights, and
+the lines to check. Kept to the essential on purpose: the lines to check are
+the `!` lines plus the materials left non V-Ray (an object with a Physical
+Material was missing from the V-Ray GPU render in our trial); the names built
+or reused stay in the Listener. APPLY on a whole scene counts those materials
+instead of naming them.
+
+Not modal, and one window: a second import replaces it, nothing has to be
+closed to go on. No window when the run did nothing (cancelled before the
+import, no file picked); a run that stops on an error does get one, saying so.
+Without the panel (Run Script on the `.py`), the same lines go to the Listener
+only. The list is a read-only multi-line `edittext` because a `listbox` cuts
+long lines; its lines are joined with `\r\n`, as the MAXScript reference asks.
 
 ### Lights: already there = same name under the same parent
 Before 1.0 a light was skipped when any node of that name existed in the scene,
