@@ -7,7 +7,7 @@
 	FBX -> Physical Material on import), works on any Physical Material.
 
 	Author   : /ai.oli collective
-	Version  : 1.9 (in test)
+	Version  : 1.9.1 (in test)
 	Compat.  : 3ds Max 2017+ (Physical Material) with V-Ray 5+ (metalness,
 	           roughness mode, coat, sheen). Written for 3ds Max 2026 / V-Ray 7.
 	Usage    : Scripting > Run Script, or drag & drop into 3ds Max. The script
@@ -62,7 +62,7 @@ global aioli_phys2vray_tab    -- set to 1 (EXPORT) or 2 (CONVERT) by a caller th
 	-- (declared global at the top of the file: scene callbacks are evaluated
 	--  in global scope and must be able to find the window by its name)
 	------------------------------------------------------------------------
-	rollout aioli_roPhys2Vray "aioli-phys2vray 1.9" width:300
+	rollout aioli_roPhys2Vray "aioli-phys2vray 1.9.1" width:300
 	(
 		----------------------------------------------------------------
 		-- STATE OF ONE RUN
@@ -2469,6 +2469,105 @@ global aioli_phys2vray_tab    -- set to 1 (EXPORT) or 2 (CONVERT) by a caller th
 					"FBX / glTF write them as empties (no optics, no light). Tick .vrscene to keep them.")
 		)
 
+		-- 1.9.1: what the files will not say, warned before they are written;
+		-- nothing in the scene changes.
+		-- (a) The rendering colour space. Colour values typed in a material and
+		-- colour bitmaps reach the files as they are, in the scene's rendering
+		-- space: from a scene that renders in sRGB they are sRGB values, which a
+		-- Blender scene working in ACEScg must convert (our library's import
+		-- does). Read from ColorPipelineMgr, else from any property of the
+		-- current renderer whose name speaks of an RGB / rendering colour space
+		-- (the exact name in V-Ray is not confirmed: question 32).
+		fn renderingSpaceInfo =
+		(
+			local r = #(undefined, "")
+			try (r = #(((ColorPipelineMgr.renderingColorSpace) as string), "ColorPipelineMgr.renderingColorSpace")) catch (r = #(undefined, ""))
+			if r[1] == "undefined" do r = #(undefined, "")
+			if r[1] == undefined or r[1] == "" do
+			(
+				local rn = undefined
+				try (rn = renderers.current) catch (rn = undefined)
+				local names = #()
+				if rn != undefined do try (names = getPropNames rn) catch (names = #())
+				for p in names while r[1] == undefined or r[1] == "" do
+				(
+					local ps = toLower (p as string)
+					if (matchPattern ps pattern:"*rgb*colo*space*") or (matchPattern ps pattern:"*render*colo*space*") or \
+						(matchPattern ps pattern:"*rendering*space*") do
+						try (r = #(((getProperty rn p) as string), ((classOf rn) as string) + "." + (p as string))) catch ()
+					if r[1] == "undefined" do r = #(undefined, "")
+				)
+			)
+			r
+		)
+
+		fn exportSpaceCheck =
+		(
+			local r = renderingSpaceInfo()
+			if r[1] == undefined or r[1] == "" then
+				logLine "    rendering colour space not read: if V-Ray renders in sRGB here, colours and colour bitmaps reach Blender as sRGB values (to convert in an ACEScg scene)"
+			else
+			(
+				local v = toLower r[1]
+				if matchPattern v pattern:"*aces*cg*" then
+					logLine ("    rendering colour space: " + r[1] + " (" + r[2] + ")")
+				else if (matchPattern v pattern:"*srgb*") or (matchPattern v pattern:"*709*") then
+					warn ("this scene renders in " + r[1] + " (" + r[2] + "): colour values and colour bitmaps are written as they are, " + \
+						"sRGB values; a Blender scene working in ACEScg must convert them (our library's import from 3ds Max does)")
+				else
+					logLine ("    rendering colour space: " + r[1] + " (" + r[2] + "): check it; colour values are written in it as they are")
+			)
+		)
+
+		-- (b) Materials neither V-Ray nor Physical (Corona, Standard, Arch &
+		-- Design...): EXPORT converts none of them, so FBX / glTF get what their
+		-- exporter makes of them and the .vrscene may leave them out ("Unsupported
+		-- material", question 27). Listed once each, with their objects.
+		-- Containers (Multi/Sub-Object, VRayBlendMtl, VRay2SidedMtl...) are
+		-- looked into. (c) Normal maps read without the green flip are warned
+		-- where they are met (exportMap).
+		fn collectForeign m o found objs =
+		(
+			if m != undefined do
+			(
+				local n = 0
+				try (n = getNumSubMtls m) catch (n = 0)
+				if n > 0 then
+					for i = 1 to n do
+					(
+						local sm = undefined
+						try (sm = getSubMtl m i) catch (sm = undefined)
+						collectForeign sm o found objs
+					)
+				else if not ((matchPattern ((classOf m) as string) pattern:"VRay*") or (classOf m == PhysicalMaterial)) do
+				(
+					local k = findItem found m
+					if k == 0 do (append found m; append objs #(); k = found.count)
+					appendIfUnique objs[k] o
+				)
+			)
+		)
+
+		fn exportForeignCheck =
+		(
+			local found = #()
+			local objs = #()
+			for o in (selection as array) do
+			(
+				local m = undefined
+				try (m = o.material) catch (m = undefined)
+				collectForeign m o found objs
+			)
+			for i = 1 to found.count do
+			(
+				local names = ""
+				for j = 1 to (amin objs[i].count 5) do names += (if j > 1 then ", " else "") + objs[i][j].name
+				if objs[i].count > 5 do names += "..."
+				warn (((classOf found[i]) as string) + " \"" + found[i].name + "\" on " + (objs[i].count as string) + " object(s) (" + names + \
+					"): neither V-Ray nor Physical, not converted; FBX / glTF get what their exporter makes of it, the .vrscene may leave it out")
+			)
+		)
+
 		-- EXPORT: temporary materials on the selected objects, the files, then
 		-- every object gets its own material back, whatever happened before.
 		-- The .vrscene is written last, with the objects' own materials, the
@@ -2478,6 +2577,10 @@ global aioli_phys2vray_tab    -- set to 1 (EXPORT) or 2 (CONVERT) by a caller th
 			local written = #()
 			local needPhys = (paths[1] != undefined) or (paths[2] != undefined)
 			local prepared = needPhys
+			logLine ""
+			logLine "Before the export (1.9.1)"
+			try (exportSpaceCheck()) catch (warn ("rendering space check failed: " + (getCurrentException())))
+			try (exportForeignCheck()) catch (warn ("material check failed: " + (getCurrentException())))
 			local vsPrepared = false    -- materials were built for the .vrscene in this run
 			local vsAllBack = true      -- every object got its own material back after the .vrscene
 			if needPhys do try

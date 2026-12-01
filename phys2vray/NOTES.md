@@ -20,6 +20,9 @@ the Listener.
 **1.9 (2026-11-30) is a new panel only** (two tabs, settings folded): the code of the conversions is the one of
 1.8, token for token. The panel was laid out by hand and has **not been opened in 3ds Max** (questions 30, 31).
 
+**1.9.1 (2026-12-01)**: two warnings at the start of EXPORT (rendering colour space, materials neither V-Ray nor
+Physical), read-only; not opened in 3ds Max (question 32).
+
 **First thing to do: run REPORT on a real Blender FBX import and read the
 Listener.** That output is the ground truth the open questions below need.
 
@@ -61,6 +64,7 @@ Listener.** That output is the ground truth the open questions below need.
 | 29 | `vrayExportVRScene … exportView:true` with a VRayPhysicalCamera as the active view: are `RenderView` and `CameraPhysical` both written, with the camera's own focal length, shift and focus? With the render view locked to another viewport, which one is written? And with `exportView:false`, is a selected camera written at all? | Blender rebuilds the camera from these (MCA pilot, 2026-10-30: `RenderView` transform, `CameraPhysical` field of view, shift = − V-Ray offset). | `exportVrscene` |
 | 30 | 1.9, the panel: does `rollout.height` resize the dialog when it is set in the `open` handler (it is set once more right after `createDialog`)? Do `.visible` and `.pos` behave on every control type used (checkbox, button, checkbutton, label, dropdownlist, groupBox)? Does a control hidden then shown come back enabled? | A tab showing the other tab's controls, a dialog that stays 224 px high, or greyed boxes after a tab change. | `showTab` |
 | 31 | 1.9: positions were set by hand, without 3ds Max: any caption cut or overlapping at the right edge (300 px wide), on a display scaled above 100 %? | Cosmetic; give the `pos:` / `width:` to change. | UI block |
+| 32 | 1.9.1: where does 3ds Max give V-Ray's rendering colour space? `ColorPipelineMgr.renderingColorSpace` is tried first, then any property of the current renderer whose name looks like `*rgb*colo*space*` or `*render*colo*space*`; the log line says which was read and its value. If an integer comes back (an index), its meaning has to be read from Render Setup. | Without it, the sRGB warning cannot fire (the log says the space was not read). | `renderingSpaceInfo` |
 
 ---
 

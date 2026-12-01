@@ -107,15 +107,16 @@ The first three are installed on the collective's machines: dragged in,
 buttons in place, working. `clonelayers` and `sunpos` are at **v1.0**, `ratiomask` at
 **v1.3** — see its [changelog](ratiomask/README.md#changelog).
 
-`phys2vray` is at **v1.9, in test**: written without a 3ds Max at hand, now
+`phys2vray` is at **v1.9.1, in test**: written without a 3ds Max at hand, now
 being tried on real Blender imports and corrected as we go (1.9 is a new panel,
-two tabs, not tried in 3ds Max yet). Its
+two tabs; 1.9.1 adds two warnings to EXPORT; neither tried in 3ds Max yet). Its
 [`NOTES.md`](phys2vray/NOTES.md) lists what is still unverified.
 
-`fbx2vray` is at **v1.2, in test**: 1.0 was tried in 3ds Max on seven assets
+`fbx2vray` is at **v1.3, in test**: 1.0 was tried in 3ds Max on seven assets
 of our library; 1.1 fixes what that trial showed (set pieces, light placement,
-multipliers, fog) and 1.2 adds a summary window when a run ends; neither is
-tried in 3ds Max yet — see
+multipliers, fog), 1.2 adds a summary window when a run ends, 1.3 turns normal
+maps the right way for 3ds Max and sets the primaries written in the file;
+1.1 to 1.3 are not tried in 3ds Max yet — see
 [`fbx2vray/NOTES.md`](fbx2vray/NOTES.md).
 
 `sunpos` has 47 automated tests covering the maths and the CLI, but its `pymxs`

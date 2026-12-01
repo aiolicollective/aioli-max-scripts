@@ -273,6 +273,13 @@ and how long each file took to write.
 
 ## Changelog
 
+- **1.9.1** — EXPORT says, before writing, what the files will not: the
+  rendering colour space of the scene (in sRGB, colour values and colour
+  bitmaps reach Blender as sRGB values, to convert in an ACEScg scene; our
+  library's import does), and each material that is neither V-Ray nor Physical
+  (Corona, Standard…), with its objects: EXPORT converts none of them. Nothing
+  in the scene changes. PHYSICAL -> V-RAY is unchanged: data maps none + Raw
+  (*Data maps in linear*, on by default), colour maps sRGB + sRGB primaries.
 - **1.9** — The panel, nothing else: the conversions are the code of 1.8.
   Two tabs, **EXPORT** (opens first) and **CONVERT**; the settings that rarely
   change are folded under *More options*, REPORT with them. *CONVERT TO V-RAY*
