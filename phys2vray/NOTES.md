@@ -17,6 +17,9 @@ which check that the property exists first: a wrong name cannot crash the tool,
 it just leaves that slot unset — and a slot left unset on a map is reported in
 the Listener.
 
+**1.9 (2026-11-30) is a new panel only** (two tabs, settings folded): the code of the conversions is the one of
+1.8, token for token. The panel was laid out by hand and has **not been opened in 3ds Max** (questions 30, 31).
+
 **First thing to do: run REPORT on a real Blender FBX import and read the
 Listener.** That output is the ground truth the open questions below need.
 
@@ -56,6 +59,8 @@ Listener.** That output is the ground truth the open questions below need.
 | 27 | Besides the Physical Material, which 3ds Max materials does V-Ray's `.vrscene` exporter leave out (*Unsupported material* in V-Ray's log)? Standard, Arch & Design, Blend…? | Only the Physical is converted for the export (1.7.2); another one would need the same treatment. | `vrayFor` |
 | 28 | `FBXExporterSetParam "PreserveInstances"`: does it take, and does Blender's FBX importer give linked meshes? | The whole point of 1.8. If the log warns that it could not be set, or Blender still shows one mesh per object, look at the FBX exporter's dialog (*Preserve Instances*). | `exportFbx` |
 | 29 | `vrayExportVRScene … exportView:true` with a VRayPhysicalCamera as the active view: are `RenderView` and `CameraPhysical` both written, with the camera's own focal length, shift and focus? With the render view locked to another viewport, which one is written? And with `exportView:false`, is a selected camera written at all? | Blender rebuilds the camera from these (MCA pilot, 2026-10-30: `RenderView` transform, `CameraPhysical` field of view, shift = − V-Ray offset). | `exportVrscene` |
+| 30 | 1.9, the panel: does `rollout.height` resize the dialog when it is set in the `open` handler (it is set once more right after `createDialog`)? Do `.visible` and `.pos` behave on every control type used (checkbox, button, checkbutton, label, dropdownlist, groupBox)? Does a control hidden then shown come back enabled? | A tab showing the other tab's controls, a dialog that stays 224 px high, or greyed boxes after a tab change. | `showTab` |
+| 31 | 1.9: positions were set by hand, without 3ds Max: any caption cut or overlapping at the right edge (300 px wide), on a display scaled above 100 %? | Cosmetic; give the `pos:` / `width:` to change. | UI block |
 
 ---
 
@@ -304,6 +309,38 @@ camera: selecting the camera and looking through it is the explicit request,
 nothing else changes. `.vrscene` stays off by default: the box is remembered in
 the `.ini`, so a user who ticks it keeps it, and the formal import test of 1.7
 has still not been run.
+
+### Two tabs, rare settings folded (1.9)
+
+Asked for by victor.oli (2026-11-30): the panel showed 15 settings and 4
+buttons at once, and EXPORT SELECTION is the button used most. Now two tabs,
+**EXPORT** (first, the default) and **CONVERT**. The first draft called them
+Import / Export: *Import* was misleading, that part imports nothing, it
+converts the materials of objects already in the scene. So the split is by what
+happens to the scene: EXPORT writes files and leaves it alone, CONVERT changes
+it. The two conversions got symmetric names, **PHYSICAL -> V-RAY** and
+**V-RAY -> PHYSICAL**. REPORT and every conversion setting are under *More
+options*: they stay on their defaults for a Blender FBX.
+
+How it is built, and why: **all the controls stay in the one rollout, under the
+names of 1.8**, so the conversion code reads them as before (the token stream
+of that code, comments and strings aside, is identical to 1.8). Every control
+has a fixed `pos:`; a tab sets `.visible` on its controls, *More options* only
+makes the dialog taller (`rollout.height`), and nothing is moved but the status
+line and the *More options* button. A hidden control is also disabled
+(MAXScript reference), so `showTab` says again what is enabled. A folded
+setting that is off its default is counted on the button: a rare setting must
+not be forgotten because it is out of sight. `Plug the texture found inside
+other maps` sits on the EXPORT tab and is read by V-RAY -> PHYSICAL too.
+
+Defaults: `.vrscene` is now ticked — this **reverses the decision of 1.8**
+(the formal import test is still not run, but FBX + `.vrscene` is our rule and
+has carried the 61 MCA assets) — and glTF is unticked. Both under new `.ini`
+keys (`WriteVrscene`, `WriteGlb`), like `FlipGreenOpenGL` in 1.1, so a box
+remembered by an older version does not override them.
+
+`aioli_phys2vray_tab` (global, 1 or 2) lets a caller choose the tab before it
+opens the window; it is read once and cleared. fbx2vray sets it to 2.
 
 ### No `return` inside `try`
 
