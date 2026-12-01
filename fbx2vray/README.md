@@ -144,8 +144,9 @@ before importing the FBX alone.
 | `BRDFLight` | `VRayLightMtl` |
 | `BRDFLayered` | `VRayBlendMtl` |
 | `Mtl2Sided` | `VRay2SidedMtl` |
-| `MetaImageTexture` | `VRayBitmap` — colour: transfer sRGB + primaries sRGB; data: none + Raw (the same rule as phys2vray 1.6) |
-| `TexNormalBump` (normal map) | `VRayNormalMap`, flips as in the source |
+| `MetaImageTexture` | `VRayBitmap` — colour: transfer sRGB; data: transfer none; primaries as the file names them (sRGB, ACEScg, Raw; by default sRGB for a colour, Raw for data) |
+| `TexNormalBump` (normal map) | `VRayNormalMap`; green flip opposite to the source's (V-Ray for Blender reads OpenGL, V-Ray for 3ds Max DirectX), red flip and swap as in the source |
+| normal map read directly by `BRDFVRayMtl` (bump type 1) | `VRayNormalMap`, green flipped, in the bump slot |
 | `TexFalloff` | `Falloff`, mix curve from the `TexRemap` that drives it |
 | `TexDirt` | `VRayDirt` |
 | `TexNoiseMax`, `TexCellular`, `TexTiles`, `TexMix` | `Noise`, `Cellular`, `Tiles`, `Mix` |
@@ -176,6 +177,15 @@ scene that renders in the same space.
 
 ## Changelog
 
+- **1.3** (2026-12-01) — in test. Normal maps:
+  - the green flip of a `VRayNormalMap` is the opposite of the source's: the file
+    is written from V-Ray for Blender, which reads normal maps as OpenGL, and
+    V-Ray for 3ds Max reads them as DirectX (until 1.2 every DirectX map flipped
+    in Blender, and every OpenGL map, came in with the relief inverted);
+  - a normal map read directly by the V-Ray material (bump type 1) goes through a
+    `VRayNormalMap` (it was read as a height bump);
+  - the primaries of each bitmap are set as the file names them (ACEScg and Raw
+    colours fell on Default).
 - **1.2** (2026-11-30) — in test. A summary window when IMPORT or APPLY ends
   (see [Use](#use)); phys2vray 1.9 is opened on its CONVERT tab when the FBX has
   no `_vray.json`. The materials and lights are built by the code of 1.1.

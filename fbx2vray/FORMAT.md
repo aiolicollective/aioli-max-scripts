@@ -105,12 +105,17 @@ than the fog depth (`translucency_thickness`, dirt radius…) are in metres.
 | Key | Type | |
 |---|---|---|
 | `path` | string | the image file |
-| `color_space` | string | how V-Ray decodes it: `sRGB` (colour) or anything else (`Non-Color`, `Linear`… data, read linear). V-Ray's *auto* mode is resolved by the writer |
-| `primaries` | string | `lin_srgb`, `srgb`, `raw`, `acescg`… |
+| `color_space` | string | how V-Ray decodes it: `sRGB` (colour) or anything else (`Non-Color`, `Linear`… data, read linear). V-Ray's *auto* mode is resolved by the writer (measured in V-Ray for Blender 7.50: an RGB or RGBA image, 8 or 16 bits, is read as sRGB, a greyscale one as linear) |
+| `primaries` | string | `lin_srgb`, `srgb`, `raw`, `acescg` (read by fbx2vray 1.3; another name: a warning, then sRGB for a colour, Raw for data) |
 | `transfer` | string | V-Ray transfer function as written by V-Ray for Blender |
 | `color_space_blender` | string | Blender's own setting (information only) |
 | `size` | `[w, h]` | pixels |
 | `exists` | bool | recomputed on read |
+
+**Normal maps.** The flips of a `TexNormalBump` (`params.flip_green`, `flip_red`, `swap_red_green`) and a
+`BRDFVRayMtl` reading a normal map directly (`params.bump_type` `"1"`, `inputs["Bump Map"]` from an image) are
+those of the source scene, whose reader is V-Ray for Blender: **OpenGL** (Y+). A reader that expects DirectX
+(V-Ray for 3ds Max) turns the green flip over.
 
 ---
 

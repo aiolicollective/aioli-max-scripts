@@ -5,6 +5,14 @@ changing something that looks odd: it may be a fix.
 
 ## Status: in test
 
+- **1.3 (2026-12-01)**: normal maps turned the right way for 3ds Max, normal maps read directly by the VRayMtl
+  rebuilt as such, primaries set as written. Checked outside 3ds Max against the fake `pymxs`: 1.2 against 1.3
+  on the 157 `_vray.json` of our library (401 materials): 301 identical, the 100 others differ only by these
+  changes — 63 `VRayNormalMap` with the green flip turned over, 37 normal maps read directly now going
+  through a `VRayNormalMap` (same bump multiplier), one bitmap's primaries (sRGB instead of Raw, see
+  *Colour spaces*) — with every flip and every primaries code checked against the file; 30 scenarios
+  (OpenGL / DirectX maps, flips kept, bump types 0, 1, 5, every primaries name). **Not tried in 3ds Max**
+  (question 18).
 - **1.2 (2026-11-30)**: the summary window. Checked outside 3ds Max against a fake `pymxs` (ten runs: own file,
   no file, piece of a set, cancel, reuse, unreadable file, import refused, APPLY, no panel, nothing picked);
   **not tried in 3ds Max** (questions 16 and 17). The materials and lights are built by the code of 1.1.
@@ -89,6 +97,7 @@ changing something that looks odd: it may be a fix.
 | 15 | Lights 1.0 placed 100 times too far are not repaired by a second run: same name under the same parent = already there. Delete them first. | `place_lights` |
 | 16 | 1.2, the summary window: called from Python at the end of the run, does the non-modal `createDialog` open and stay? Does the read-only multi-line `edittext` wrap long lines and break on `\r\n` (one line break, not two)? Is it placed to the right of the panel (`GetDialogPos` + 316)? | `show_summary`, `aioli_fbx2vray_summary` |
 | 17 | 1.2: `rt.execute("global aioli_phys2vray_tab = 2")` before phys2vray is opened: does phys2vray 1.9 open on CONVERT? | `_open_phys2vray` |
+| 18 | 1.3, normal maps: on one asset with a DirectX map behind a green flip (`CHAIR_Wishbone_Wood`, `Wood095` `NormalDX`), one with an OpenGL map without flip (`CHAIR_Wishbone_Fabric`) and one with a normal map read directly (`FLOOR_ParquetHungarianPoint`), is the relief raised where the Blender vignette shows it raised? A raking light makes it plain. | `Builder.map` (`TexNormalBump`), `vraymtl` (Bump Map) |
 
 ## Design decisions (do not undo without a reason)
 
@@ -246,10 +255,42 @@ phys2vray) — open them again from the objects if needed.
 
 ### Colour spaces of bitmaps: the writer decides
 `image.color_space` is how **V-Ray** decoded the image in the source scene, not
-Blender's setting: an 8-bit roughness read by V-Ray's *auto* mode was rendered as
-sRGB, so it is set as sRGB here (fidelity to the validated render, decided by
-victor.oli, 2026-10-27). Colour = transfer sRGB + primaries sRGB, data = none +
-Raw, the phys2vray 1.6 rule for ACEScg scenes.
+Blender's setting. Since 2026-12-01 our library follows the official
+documentations (Blender, Autodesk, Chaos): colour = sRGB curve + sRGB primaries,
+data (roughness, normal, height, masks, specular level…) = linear + Raw, whatever
+the bit depth; the 2026-10-27 exception (an 8-bit data map read as sRGB because
+V-Ray's *auto* mode had rendered it so) is gone. V-Ray's *auto* mode, measured in
+V-Ray for Blender 7.50, reads an RGB or RGBA image (8 or 16 bits) as sRGB and a
+greyscale one as linear; the writer resolves it into `color_space`.
+
+fbx2vray sets the transfer from `color_space`: sRGB (2) for a colour, none (0)
+for data. Never *auto* in 3ds Max: its own decides from the file name and the
+bit depth, not from what V-Ray for Blender rendered. Primaries (1.3) as the file
+names them: `lin_srgb` / `srgb` → sRGB (1), `acescg` → ACEScg (2), `raw` → Raw
+(3); none named: sRGB for a colour, Raw for data; an unknown name gets the same
+default and a `!` line. Until 1.2 every colour whose primaries were not sRGB fell
+on Default (0, no conversion), and every data map on Raw whatever the file said.
+In our library today: 89 colour bitmaps in sRGB, 226 data bitmaps in Raw, and
+one RGB 16-bit TIFF read in *auto* that an older writer recorded as linear
+(`PP_WithARhythmicInstinction`, to be rewritten by the library).
+
+### Normal maps: OpenGL in the file, DirectX in 3ds Max (1.3)
+V-Ray for Blender reads normal maps as OpenGL (Y+); V-Ray for 3ds Max as DirectX
+(Y-), see phys2vray's notes, "flip green by default". Measured in V-Ray for
+Blender 7.50 (2026-12-01, a dome lit from +Y, one render per case): an OpenGL map
+reads right read directly by the `BRDFVRayMtl` (bump type 1) and in a
+`TexNormalBump` without flip, and the `TexNormalBump` green flip does act. So the
+flips written in the file are those of an OpenGL reader, and in 3ds Max the green
+flip is the **opposite** of the file's: an OpenGL map without flip gets the flip,
+a DirectX map flipped in Blender loses it. Red flip and red/green swap are
+carried as they are.
+
+A normal map read directly by the `BRDFVRayMtl` (`bump_type` 1, no
+`TexNormalBump`) was put in the bump slot as a plain bump until 1.2: its colours
+were read as heights. 1.3 puts it through a `VRayNormalMap`, green flipped, the
+bump slot keeping the same multiplier (`Bump Amount`). Other bump types are
+plain bumps; types other than 0 and 1 without a `TexNormalBump` (5, two
+materials in our library) get a `!` line.
 
 ### Format 2 in English, format 1 still read
 The repo is in English, so is the format. Files already written stay valid:

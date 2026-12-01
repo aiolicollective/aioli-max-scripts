@@ -7,7 +7,7 @@
 	FBX imported earlier too: the materials are found by their name.
 
 	Author   : /ai.oli collective
-	Version  : 1.2 (in test)
+	Version  : 1.3 (in test)
 	Compat.  : 3ds Max 2022+ (Python 3, pymxs) with V-Ray 5+. Written for
 	           3ds Max 2026 / V-Ray 7.
 	Usage    : Scripting > Run Script, or drag & drop into 3ds Max. The script
@@ -159,7 +159,7 @@ global aioli_fbx2vray_sumData
 	------------------------------------------------------------------------
 	-- PANEL
 	------------------------------------------------------------------------
-	rollout aioli_roFbx2Vray "aioli-fbx2vray 1.2" width:300
+	rollout aioli_roFbx2Vray "aioli-fbx2vray 1.3" width:300
 	(
 		group "FBX + _vray.json"
 		(

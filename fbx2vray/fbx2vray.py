@@ -1,10 +1,11 @@
 """fbx2vray.py -- 3ds Max (pymxs): rebuilds the exact V-Ray materials and lights of an FBX from its `<name>_vray.json`.
 
 Part of aioli-max-scripts (https://github.com/aiolicollective/aioli-max-scripts), MIT licence.
-Version 1.2 (in test). Written by the /ai.oli collective with AI assistance, 2026-11-02, from the
+Version 1.3 (in test). Written by the /ai.oli collective with AI assistance, 2026-11-02, from the
 script our asset library has used since 2026-10-27. 1.0 was tried in 3ds Max 2026 / V-Ray 7 on seven library
-assets (2026-11-30); 1.1 fixes what that trial showed, 1.2 adds the summary window shown when a run ends; neither
-is tried in 3ds Max yet (see NOTES.md).
+assets (2026-11-30); 1.1 fixes what that trial showed, 1.2 adds the summary window shown when a run ends, 1.3 turns
+normal maps the right way for 3ds Max and sets the primaries written in the file; 1.1 to 1.3 are not tried in
+3ds Max yet (see NOTES.md).
 
 The FBX carries the geometry; the `<name>_vray.json` written next to it by our Blender-side exporter carries
 what an FBX cannot: the V-Ray for Blender node graphs of every material, and the V-Ray lights. This script reads
@@ -31,7 +32,7 @@ import json, math, os, traceback
 import pymxs
 from pymxs import runtime as rt
 
-VERSION = "1.2"
+VERSION = "1.3"
 TOOL = "aioli-fbx2vray"
 WARN = []
 SUMMARY = {}      # what the run did, for the window shown when it ends (1.2); filled as the run goes
@@ -154,6 +155,20 @@ def read_vray_json(path):
 # =====================================================================================================
 # SMALL HELPERS
 # =====================================================================================================
+
+PRIMARIES = {"lin_srgb": 1, "srgb": 1, "acescg": 2, "raw": 3}
+
+
+def _primaries(name, default, where=""):
+    """VRayBitmap.rgbColorSpace code for the primaries named in the file (1.3); unknown name: default, with a warning"""
+    if name in (None, ""):
+        return default
+    c = PRIMARIES.get(str(name).lower())
+    if c is None:
+        WARN.append(f"{where} : primaries {name!r} unknown, set to {('Default', 'sRGB', 'ACEScg', 'Raw')[default]}")
+        return default
+    return c
+
 
 def _set(o, prop, v):
     try:
@@ -341,13 +356,14 @@ class Builder:
         if t == "MetaImageTexture":
             im = n["image"]; r = rt.VRayBitmap(); r.name = os.path.splitext(os.path.basename(im["path"]))[0]
             _set(r, "HDRIMapName", im["path"])
-            # same settings as phys2vray 1.6: colour = sRGB transfer (2) + sRGB primaries (1); data = none (0) + Raw (3).
-            # V-Ray's auto mode is resolved by the exporter: an 8-bit image read in auto (roughness in a JPEG...) stays
-            # sRGB, as it was rendered.
-            if im["color_space"] == "sRGB":
-                _set(r, "color_space", 2); _set(r, "rgbColorSpace", 1 if im.get("primaries") in (None, "lin_srgb", "srgb") else 0)
-            else:
-                _set(r, "color_space", 0); _set(r, "rgbColorSpace", 3)
+            # same settings as phys2vray: colour = sRGB transfer (2), data = none (0). The file says how V-Ray decoded the
+            # image in the source scene ("color_space": V-Ray's auto mode is resolved by the writer: an RGB image read in
+            # auto is sRGB, a greyscale one is linear). No auto here: 3ds Max's own decides from the file name.
+            # Primaries as written (1.3): lin_srgb / srgb -> sRGB (1), acescg -> ACEScg (2), raw -> Raw (3); none given:
+            # sRGB for a colour, Raw for data. Codes of VRayBitmap.rgbColorSpace: 0 Default, 1 sRGB, 2 ACEScg, 3 Raw.
+            col = im["color_space"] == "sRGB"
+            _set(r, "color_space", 2 if col else 0)
+            _set(r, "rgbColorSpace", _primaries(im.get("primaries"), 1 if col else 3, f"{self.name} / {channel}"))
             self.uv(r, n["inputs"].get("Mapping"))
             if p.get("invert"):
                 _set(r.output, "invert", True)
@@ -452,8 +468,10 @@ class Builder:
             src = n["inputs"].get("Map"); m = self.map(src, channel) if isinstance(src, dict) else None
             mt = str(p.get("map_type"))
             if mt == "1" and m is not None:
+                # 1.3: the file's flips are those of an OpenGL reader (V-Ray for Blender); V-Ray for 3ds Max reads normal
+                # maps as DirectX (NOTES.md), so the green flip is the opposite of the file's. Red and swap as they are.
                 r = rt.VRayNormalMap(); _set(r, "normal_map", m); _set(r, "normal_map_on", True)
-                _set(r, "flip_green", bool(p.get("flip_green"))); _set(r, "flip_red", bool(p.get("flip_red")))
+                _set(r, "flip_green", not bool(p.get("flip_green"))); _set(r, "flip_red", bool(p.get("flip_red")))
                 _set(r, "swap_redgreen", bool(p.get("swap_red_green")))
                 _set(r, "normal_map_multiplier", 1.0)
             elif mt == "0" and m is not None:          # nested bump of type 0: image passed on as it is
@@ -858,6 +876,15 @@ class Builder:
         if isinstance(v, dict):
             nb = self.N[v["from"]]
             mp = self.map(v, "Normal")
+            if mp is not None and nb["type"] != "TexNormalBump" and str(val("Bump Type", "bump_type", "0")) == "1":
+                # 1.3: bump type 1 = the map is a tangent-space normal map read directly by the VRayMtl (no TexNormalBump);
+                # in 3ds Max it goes through a VRayNormalMap, green flipped (OpenGL file, DirectX reader), same multiplier
+                n_ = rt.VRayNormalMap(); n_.name = f"{m.name}_normal"
+                _set(n_, "normal_map", mp); _set(n_, "normal_map_on", True); _set(n_, "flip_green", True)
+                _set(n_, "normal_map_multiplier", 1.0)
+                mp = n_
+            elif mp is not None and nb["type"] != "TexNormalBump" and str(val("Bump Type", "bump_type", "0")) not in ("0", "1"):
+                WARN.append(f"{m.name} : bump type {val('Bump Type', 'bump_type', '?')} read as a plain bump")
             if mp is not None:
                 k_ = float(nb.get("params", {}).get("bump_tex_mult", 1.0)) if nb["type"] == "TexNormalBump" else 1.0
                 k_ *= float(b.get("Bump Amount", 1.0))
