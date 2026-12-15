@@ -26,7 +26,7 @@ materials instead of a correspondence; without one, it hands over to this tool.
 - **File:** `aioli-phys2vray.ms` — single file, no dependency
 - **Compatibility:** 3ds Max 2017+ (Physical Material), V-Ray 5+ (metalness,
   roughness mode, coat, sheen). Written for 3ds Max 2026 / V-Ray 7.
-- **Version:** 1.9 — **in test**, see [`NOTES.md`](NOTES.md) and the [changelog](#changelog)
+- **Version:** 1.10 — **in test**, see [`NOTES.md`](NOTES.md) and the [changelog](#changelog)
 
 ---
 
@@ -182,7 +182,9 @@ tab, and V-RAY -> PHYSICAL on the CONVERT tab, convert the other way.
 - **EXPORT SELECTION…** — asks for a file name, gives the selected objects
   Physical Materials **for the export only**, writes the `.fbx` and / or `.glb`
   (same name, same folder), then gives every object its own material back. The
-  scene is left as it was: nothing to undo, nothing to save.
+  scene is left as it was: nothing to undo, nothing to save. Before it writes,
+  it checks what would spoil the export, and it keeps its log next to the files
+  (see [Before the export, and the log](#before-the-export-and-the-log-110)).
 - **V-RAY -> PHYSICAL** (CONVERT tab) — replaces the VRayMtl of the selection with Physical
   Materials in the scene, wherever they are used (it asks first if objects
   outside the selection share them), in a single undo. Export yourself, Ctrl+Z
@@ -195,15 +197,17 @@ tab, and V-RAY -> PHYSICAL on the CONVERT tab, convert the other way.
 | Reflection colour / map | Reflectivity × reflection colour / map (white with a map) |
 | Reflection glossiness + map, *Use roughness* | Roughness + map: a value alone is turned into a roughness; a glossiness **map** gets *Inv* on |
 | Metalness + map | Metalness + map |
-| IOR (lock on: refraction IOR, off: reflection IOR) + map | IOR + map |
-| Refraction colour / map, fog colour and depth | Transparency, transparency colour / map, depth |
+| IOR (lock on: refraction IOR; off: reflection IOR, or the refraction one when the material is mostly transparent) + map | IOR + map |
+| Refraction colour / map (under 1 %: none), fog colour and depth | Transparency, transparency colour / map, depth |
 | Refraction glossiness + map | Transparency roughness (locked when it matches the reflection) |
 | Opacity map | Cutout map |
 | Self-illumination, multiplier, map | Emission, luminance = multiplier × 477.464, map |
 | Coat, sheen + maps | Coating, sheen + maps |
 | Bump map + amount, VRayNormalMap | Bump map, amount ÷ 100, Normal Bump (flips and space kept) |
 | Displacement map + amount | Displacement map, amount ÷ 100 |
-| VRayBitmap | Bitmap: same file, UVW coordinates, output; data maps read linear |
+| VRayBitmap | Bitmap: same file, UVW coordinates, output; data maps read linear. No file: nothing plugged. A `.tx`: the image of the same name next to it, if there is one |
+| VRayColor, Color Map without a texture (diffuse, fog) | The colour goes to the swatch, blended by the map amount; the map is left out |
+| VRayLightMtl | A Physical that only emits: colour, luminance = multiplier × 477.464, map, opacity map as cutout |
 
 - **Bitmaps** already in the VRayMtl are reused as they are. **VRayBitmaps**
   become Bitmaps; their UVW randomizer is not carried over (FBX, glTF and
@@ -211,13 +215,25 @@ tab, and V-RAY -> PHYSICAL on the CONVERT tab, convert the other way.
 - **Other maps** (Output, Color Correction, Triplanar…) are not carried by FBX
   or glTF. With *Plug the texture found inside other maps* (default), a map
   holding a single texture is replaced by that texture, and the log says what
-  is lost; otherwise it is plugged as it is and Blender will not see it.
+  is lost: the settings of the map that are off their default, on one line,
+  so that it can be redone in Blender (a Color Correction that turned its
+  texture grey is said to be *monochrome*). Otherwise the map is plugged as it
+  is and Blender will not see it: procedural maps, composites and the like are
+  to bake, and the summary of the log lists the materials concerned.
 - **Multi/Sub-Object** materials are kept, their VRayMtl converted. Another
   container (VRay2SidedMtl, VRayBlendMtl, VRayMtlWrapper…) is exported as its
-  first sub-material.
-- **Normal maps:** a V-Ray normal map read with the green flipped is an OpenGL
-  file, what Blender reads. One read without the flip is a DirectX file: the log
-  warns that its green will be inverted in Blender.
+  first sub-material; the log names the sub-materials and maps left out.
+- **Normal maps:** a V-Ray normal map read with the green flipped is read as an
+  OpenGL file, what Blender reads. One read without the flip is read as
+  DirectX: its green will be inverted in Blender. Since 1.10 the file name is
+  read too (`NormalGL`, `NormalDX`, `_OpenGL`, `_DirectX`…): when the name and
+  the flip disagree, the log says so and concludes nothing — the relief is to
+  check in 3ds Max; when the name says nothing, the log says the direction is
+  only what the scene's setting implies.
+- **File name against channel:** a file whose name says one thing, read as
+  another (a `…_Roughness` file as a normal map, a `…_Displacement` file in the
+  base colour), is warned about: the scene may be wired wrong. A colour file in
+  a data slot is common practice and is not warned.
 - **Refraction:** Blender reads an FBX transparency as alpha (see-through), not
   as glass. The log warns on every transparent material.
 - **Not converted, and reported:** anisotropy, translucency, map amounts below
@@ -234,6 +250,37 @@ tab, and V-RAY -> PHYSICAL on the CONVERT tab, convert the other way.
 | Keep instances in the FBX | Preserve Instances (on by default): instanced objects share one mesh in the `.fbx`, and Blender imports them as linked meshes. Off, every object gets its own copy — a scene of 77 instanced objects came into Blender as 77 meshes. The exporter's own setting is put back afterwards. |
 | Plug the texture found inside other maps | See above. |
 | .vrscene | Also writes a `.vrscene` of the selection for V-Ray for Blender, see below. On by default since 1.9. |
+| Export folder… / Scene folder | The folder the file dialog opens in. By default the folder of the `.max` file; *Export folder…* sets one for every scene (a library inbox, say), remembered on the machine; *Scene folder* goes back to the default. |
+
+### Before the export, and the log (1.10)
+
+EXPORT checks, before it writes anything:
+
+- **the production renderer** — under another renderer than V-Ray (Arnold,
+  Scanline…) V-Ray's exporter writes no `.vrscene`. The tool asks before the
+  export instead of saying so on the last line of the log; it does not change
+  the renderer (render settings are not its to change);
+- **the images** — every image map under the materials of the selection whose
+  file is not on disk is listed (a scene moved and not saved again, a texture
+  left on a desktop): the FBX would come without it, and the `.vrscene` would
+  cite a path Blender cannot open. `.tx` files are counted: only V-Ray reads
+  them;
+- **the name** — spaces in the name typed become `_`, so that scripts and
+  command lines read the name as it is; if files of the new name are already
+  there, the tool asks before replacing them;
+- **the folder** — if the folder of the `.max` file no longer exists (scene
+  moved and not saved again), the log says so and the dialog opens in 3ds Max's
+  export folder.
+
+The log of the run is printed in the Listener as before, and written next to
+the files as **`<name> LOG.txt`**: it travels with them. Warnings are the lines
+starting with `!`. At the end, the log file lists the exported objects (class,
+vertices, faces, size, material, shared base object: enough to recognise a
+model already exported under another name, or a scaled copy), and the
+warnings **by kind**, one line each with the materials concerned. The log also
+explains its counts: the objects that got no temporary material (nothing to
+convert on them) and the VRayMtl the FBX will not hold (behind the first
+sub-material of a container).
 
 ### .vrscene for V-Ray for Blender (1.7)
 
@@ -273,6 +320,21 @@ and how long each file took to write.
 
 ## Changelog
 
+- **1.10** — EXPORT, from the logs of real exports. Checked before writing: the
+  production renderer (no `.vrscene` under Arnold: asked first), images not on
+  disk, `.tx` files, the folder of a moved scene; spaces taken out of the
+  export name; an export folder can be set for every scene. The log is written
+  next to the files (`<name> LOG.txt`), with the exported objects and the
+  warnings grouped by kind. Conversion to Physical: the direction of a normal
+  map is no longer concluded against its file name (`NormalGL` read without
+  flip); VRayColor and Color Map go to the colour swatch (diffuse, fog);
+  VRayLightMtl becomes an emitting Physical; a VRayBitmap without a file plugs
+  nothing; a `.tx` is replaced by the image next to it; a refraction under 1 %
+  writes no transparency; an unlocked IOR keeps the refraction one on a
+  material that is mostly transparent; a map left out has its settings
+  printed; a container names what it leaves out; a file whose name contradicts
+  its channel is warned about. PHYSICAL -> V-RAY is unchanged. Written without
+  3ds Max: see the open questions 33 to 38 in [`NOTES.md`](NOTES.md).
 - **1.9.1** — EXPORT says, before writing, what the files will not: the
   rendering colour space of the scene (in sRGB, colour values and colour
   bitmaps reach Blender as sRGB values, to convert in an ACEScg scene; our

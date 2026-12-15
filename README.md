@@ -107,9 +107,10 @@ The first three are installed on the collective's machines: dragged in,
 buttons in place, working. `clonelayers` and `sunpos` are at **v1.0**, `ratiomask` at
 **v1.3** — see its [changelog](ratiomask/README.md#changelog).
 
-`phys2vray` is at **v1.9.1, in test**: written without a 3ds Max at hand, now
-being tried on real Blender imports and corrected as we go (1.9 is a new panel,
-two tabs; 1.9.1 adds two warnings to EXPORT; neither tried in 3ds Max yet). Its
+`phys2vray` is at **v1.10, in test**: written without a 3ds Max at hand,
+tried on real exports and corrected as we go (1.9 is a new panel, two tabs;
+1.9.1 adds two warnings to EXPORT; 1.10 reworks EXPORT from the logs of real
+exports and is not tried in 3ds Max yet). Its
 [`NOTES.md`](phys2vray/NOTES.md) lists what is still unverified.
 
 `fbx2vray` is at **v1.3, in test**: 1.0 was tried in 3ds Max on seven assets

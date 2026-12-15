@@ -21,7 +21,14 @@ the Listener.
 1.8, token for token. The panel was laid out by hand and has **not been opened in 3ds Max** (questions 30, 31).
 
 **1.9.1 (2026-12-01)**: two warnings at the start of EXPORT (rendering colour space, materials neither V-Ray nor
-Physical), read-only; not opened in 3ds Max (question 32).
+Physical), read-only. Used for real exports from 2026-12-02 on (several scenes, up to 377 objects): the EXPORT tab works,
+the rendering space is read (question 32, answered).
+
+**1.10 (2026-12-15)**: EXPORT reworked from the logs of those exports (checks before writing, the log kept next to the
+files, a dozen corrections to the conversion to Physical). **Written without 3ds Max, not run yet**: questions 33 to 38.
+The file was checked offline for what breaks at load time (brackets, strings, a function used before its definition),
+nothing more. If the button fails after a `git pull`, `git checkout <previous commit> -- phys2vray/aioli-phys2vray.ms`
+brings 1.9.1 back at the next click.
 
 **First thing to do: run REPORT on a real Blender FBX import and read the
 Listener.** That output is the ground truth the open questions below need.
@@ -60,11 +67,17 @@ Listener.** That output is the ground truth the open questions below need.
 | 25 | Scale and settings: does the import read the units from the exported render settings (3ds Max often works in cm, Blender in m)? Does it also apply those settings to the Blender scene? | `exportSettings:true` is there for the units; if it overwrites the Blender scene's settings, turn it off and give the scale another way. | `exportVrscene` |
 | 26 | Which exporter leaves the viewport redraw off, V-Ray's `.vrscene` one or the FBX one? | Fixed either way (1.7.1): in the test of 1.7.1 every FBX + `.vrscene` export needed one step. A `.vrscene`-only export would tell. | `restoreRedraw` |
 | 27 | Besides the Physical Material, which 3ds Max materials does V-Ray's `.vrscene` exporter leave out (*Unsupported material* in V-Ray's log)? Standard, Arch & Design, Blend…? | Only the Physical is converted for the export (1.7.2); another one would need the same treatment. | `vrayFor` |
-| 28 | `FBXExporterSetParam "PreserveInstances"`: does it take, and does Blender's FBX importer give linked meshes? | The whole point of 1.8. If the log warns that it could not be set, or Blender still shows one mesh per object, look at the FBX exporter's dialog (*Preserve Instances*). | `exportFbx` |
+| 28 | ~~`FBXExporterSetParam "PreserveInstances"`: does it take, and does Blender's FBX importer give linked meshes?~~ Yes on both counts (3ds Max 2026, Blender 5.2: the log says *Preserve Instances on*, the instances come in as linked meshes). | — | `exportFbx` |
 | 29 | `vrayExportVRScene … exportView:true` with a VRayPhysicalCamera as the active view: are `RenderView` and `CameraPhysical` both written, with the camera's own focal length, shift and focus? With the render view locked to another viewport, which one is written? And with `exportView:false`, is a selected camera written at all? | Blender rebuilds the camera from these (MCA pilot, 2026-10-30: `RenderView` transform, `CameraPhysical` field of view, shift = − V-Ray offset). | `exportVrscene` |
-| 30 | 1.9, the panel: does `rollout.height` resize the dialog when it is set in the `open` handler (it is set once more right after `createDialog`)? Do `.visible` and `.pos` behave on every control type used (checkbox, button, checkbutton, label, dropdownlist, groupBox)? Does a control hidden then shown come back enabled? | A tab showing the other tab's controls, a dialog that stays 224 px high, or greyed boxes after a tab change. | `showTab` |
+| 30 | 1.9, the panel: does `rollout.height` resize the dialog when it is set in the `open` handler (it is set once more right after `createDialog`)? Do `.visible` and `.pos` behave on every control type used (checkbox, button, checkbutton, label, dropdownlist, groupBox)? Does a control hidden then shown come back enabled? **Partly answered:** the EXPORT tab has been used for real exports since 2026-12-02 without a complaint; the CONVERT tab and the unfolded options have no report yet. | A tab showing the other tab's controls, a dialog that stays 224 px high, or greyed boxes after a tab change. | `showTab` |
 | 31 | 1.9: positions were set by hand, without 3ds Max: any caption cut or overlapping at the right edge (300 px wide), on a display scaled above 100 %? | Cosmetic; give the `pos:` / `width:` to change. | UI block |
-| 32 | 1.9.1: where does 3ds Max give V-Ray's rendering colour space? `ColorPipelineMgr.renderingColorSpace` is tried first, then any property of the current renderer whose name looks like `*rgb*colo*space*` or `*render*colo*space*`; the log line says which was read and its value. If an integer comes back (an index), its meaning has to be read from Render Setup. | Without it, the sRGB warning cannot fire (the log says the space was not read). | `renderingSpaceInfo` |
+| 32 | ~~1.9.1: where does 3ds Max give V-Ray's rendering colour space?~~ `ColorPipelineMgr.renderingColorSpace` answers, with the name (`ACEScg`), on 3ds Max 2026 in OCIO mode. The fallback on the renderer's properties has not been needed; gamma mode not tried. | — | `renderingSpaceInfo` |
+| 33 | 1.10, the log file: does `createFile` take a path with a space (`<name> LOG.txt`), in which encoding does `format … to:` write a material name with an accent, and is the file complete if the export stops on an error (it is closed at the end of the run, and at the start of the next one)? | The file is what travels with the export; a reader takes the lines starting with `!`. | `logOpen`, `logClose` |
+| 34 | 1.10, flat colours: are `VRayColor.color`, `.rgb_multiplier`, `.gamma_correction` and `ColorMap.solidcolor`, `.map`, `.mapEnabled`, `.gamma`, `.gain` the right names, and in which space are those colours (rendering space, or managed like a swatch)? What does the gamma of each do, exactly? | A wrong name leaves the map plugged as before, with the old warning. The gamma is not applied, and warned about. | `solidColorOf` |
+| 35 | 1.10, VRayLightMtl: `color`, `multiplier`, `texmap`, `texmap_on`, `opacity_texmap`, `opacity_texmap_on`; and does the FBX exporter write a Physical emission that Blender reads back? Is 477.464 × multiplier a sensible luminance for a light material? | Otherwise the object reaches Blender dark instead of without a material: no worse than before. | `lightToPhysical` |
+| 36 | 1.10: do `createInstance (classOf m)` and the comparison of the two maps' properties give the settings of a Color Correction that are off their default? Is *monochrome* `rewireMode` 1, or `rewireR/G/B` 8? | The line *its settings:* under a map left out. Empty when it fails. | `mapSettings` |
+| 37 | 1.10: where does `getSaveFileName` open when the folder of its `filename:` does not exist? An export was once written in the last folder used, another project's. The tool now checks the folder (`doesDirectoryExist`, else `getDirectories`) and falls back on 3ds Max's export folder: does that open where it says? | The reason for the *Export folder…* setting and for the check of `maxFilePath`. | `exportPaths`, `dirExists` |
+| 38 | 1.10, the panel: the two buttons and the label added under *More options* of EXPORT (`Export folder…`, `Scene folder`, the folder in use), dialog 346 px high when unfolded: anything cut or overlapping? Does `getSavePath` take `initialDir:`? | Cosmetic. | UI block, `showDir` |
 
 ---
 
@@ -209,7 +222,7 @@ the old node from the views (see *Maps are plugged, never swapped in place*).
 
 ### V-Ray → Physical: the export never touches the scene (1.4)
 
-Asked for by victor.oli: export an asset to Blender with its textures, the scene
+The need: export an asset to Blender with its textures, the scene
 staying in V-Ray. EXPORT does not swap materials in the scene: it assigns
 throw-away materials to the selected **objects** (`o.material = …`), exports,
 and gives every object its own material back — the material tree, the
@@ -242,7 +255,7 @@ Choices made for Blender rather than for the Max render:
 
 ### .vrscene for V-Ray for Blender (1.7)
 
-Asked for by victor.oli once V-Ray was installed in Blender: hand the assets
+Once V-Ray was installed in Blender, the need became: hand the assets
 over with their V-Ray materials. V-Ray for Blender imports a `.vrscene` as
 Blender objects with editable V-Ray materials (*Native Objects*, Chaos docs),
 so nothing is converted: the file is V-Ray's own export
@@ -316,7 +329,7 @@ has still not been run.
 
 ### Two tabs, rare settings folded (1.9)
 
-Asked for by victor.oli (2026-11-30): the panel showed 15 settings and 4
+2026-11-30: the panel showed 15 settings and 4
 buttons at once, and EXPORT SELECTION is the button used most. Now two tabs,
 **EXPORT** (first, the default) and **CONVERT**. The first draft called them
 Import / Export: *Import* was misleading, that part imports nothing, it
@@ -346,6 +359,89 @@ remembered by an older version does not override them.
 `aioli_phys2vray_tab` (global, 1 or 2) lets a caller choose the tab before it
 opens the window; it is read once and cleared. fbx2vray sets it to 2.
 
+### EXPORT checked before it writes, its log kept, its counts explained (1.10)
+
+From the logs of four real exports (22 to 377 objects, 12 to 59 VRayMtl). What
+they showed, and what was decided:
+
+- **The renderer is asked about, not changed.** One export ran with Arnold as
+  the production renderer: the FBX was written, the `.vrscene` was not, and one
+  line at the end of a long log said so. The tool now asks before the file
+  dialog. It does not switch the renderer: no tool of this repo writes to the
+  render settings. The answer *export anyway* keeps the `.vrscene` box as it
+  is (V-Ray is left to try), so a renderer the tool does not recognise as
+  V-Ray cannot cost a `.vrscene`.
+- **No space in an export name.** Most exports were named with
+  spaces, and the scripts reading them had to copy them under another name.
+  Spaces become `_` after the dialog; nothing else is touched (accents stay).
+  Since the dialog asked about the name as typed, the tool asks again when
+  files of the new name exist.
+- **The folder.** The dialog opens in the folder of the `.max` file, as before,
+  unless an *Export folder* is set under More options (stored in the `.ini`,
+  so per machine: the repo assumes no location). The folder is checked first:
+  see question 37.
+- **The log is a file.** `<name> LOG.txt`, next to the files; the Listener
+  still gets everything but the list of objects. The space in that name is on
+  purpose: it is the name our library's import already looks for. Every line
+  that needs attention still starts with `!`, as before, so a reader of the
+  older logs reads this one.
+- **Warnings by kind.** A log of 66 warnings held 13 times the same sentence
+  about a Color Correction and 12 times the same one about a normal map.
+  `warn` takes a `kind:` label; the summary gives one line per kind with its
+  count and the materials. The summary lines do not start with `!`: they
+  repeat, they do not add.
+- **Counts explained.** "33 objects selected, 31 given their own material
+  back" and "59 VRayMtl, 58 converted" left the reader looking for the
+  missing ones. The log now names the objects that got no temporary material
+  and the VRayMtl behind the first sub-material of a container.
+- **The objects.** One line per exported object in the log file (class,
+  vertices, faces, size, material, shared base object). An export carried
+  five models already exported from another scene under other names, and
+  three scaled copies; they were found by comparing vertex counts and sizes
+  after the import. The list lets that be done before.
+
+Conversion to Physical, same source:
+
+- **Normal maps: the file name is read, nothing is concluded against it.**
+  1.4 to 1.9.1 said "read without green flip, so its file is DirectX". Three
+  files named `…_NormalGL.png` were read without flip in one scene: the
+  sentence was wrong, the scene's setting was. Now three cases: the name
+  agrees (said plainly), the name says nothing (the direction is "what the
+  scene's setting implies"), the name disagrees (said, to check in 3ds Max,
+  no conclusion). The flip itself is still not changed, for the reason given
+  in 1.4.
+- **A flat colour map goes to the swatch** (VRayColor, Color Map without a
+  texture), blended with the swatch by the map amount, as V-Ray does. Only in
+  the diffuse and the fog, where it was met; elsewhere the old warning stays.
+  Its gamma is not applied, and warned about (question 34).
+- **VRayLightMtl** becomes a Physical that only emits (question 35). Before,
+  it was exported as it is and the object reached Blender without a material.
+- **A VRayBitmap without a file plugs nothing.** It used to give an empty
+  Bitmap in the slot, which reads as black. `exportMap` can now return
+  `undefined`, and a Normal Bump left with no map at all is not plugged.
+- **`.tx`**: neither 3ds Max's Bitmap, FBX nor Blender read it. An image of the
+  same name next to it is used when there is one (the `.vrscene` keeps the
+  `.tx`, which V-Ray reads); otherwise one warning says the texture is missing
+  from the FBX, instead of "not read as linear: could not be opened".
+- **Refraction under 1 % is none.** A swatch of 0.9 / 255 was written as a
+  transparency of 0.003, which Blender then read as an alpha.
+- **Unlocked IOR: the refraction one on a mostly transparent material** (map
+  on, or refraction above 50 %). A glass with a reflection IOR of 2.2 and a
+  refraction IOR of 1.517 was exported with 2.2. Elsewhere the reflection IOR
+  is kept, as before.
+- **A fog map on a material that does not refract** is left out with a plain
+  line (it colours nothing), unless the translucency is on.
+- **What a map left out did** is printed: its properties that differ from a
+  new map of the same class (question 36).
+- **File name against channel**: only clear contradictions are warned (see the
+  README). The last word of the name that says something wins, so
+  `Metal_coated_100_Roughness` is a roughness file.
+
+Not done, on purpose: the map amount is still not carried (FBX and glTF have
+nowhere to put it; the `.vrscene` keeps it); anisotropy is still not converted
+(same reason); the view is still not written for a camera that is selected
+but not the active view (it would mean changing the view).
+
 ### No `return` inside `try`
 
 MaxScript implements `return` with an exception, which a surrounding `try` can
@@ -368,3 +464,8 @@ Self-illumination multiplier = emission weight × luminance (cd/m²) / 477.464.
 - Reverse way: Corona materials (CoronaPhysicalMtl, CoronaBitmap) — asked for
   later, VRayMtl only for now. Flipping the green of DirectX normal maps by
   writing a new image for the export. A REPORT for the reverse way.
+- EXPORT: textures next to the FBX instead of embedded, for a large scene (one
+  export weighed 1.4 GB, with 50 MB images twice; the `.vrscene` cites the
+  paths anyway). A unique mark on maps that share a 3ds Max name in the log
+  (`Map #…` met twice for two different maps). Simple Color Corrections
+  carried as a colour multiplier.

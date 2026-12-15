@@ -7,7 +7,7 @@
 	FBX -> Physical Material on import), works on any Physical Material.
 
 	Author   : /ai.oli collective
-	Version  : 1.9.1 (in test)
+	Version  : 1.10 (in test)
 	Compat.  : 3ds Max 2017+ (Physical Material) with V-Ray 5+ (metalness,
 	           roughness mode, coat, sheen). Written for 3ds Max 2026 / V-Ray 7.
 	Usage    : Scripting > Run Script, or drag & drop into 3ds Max. The script
@@ -45,6 +45,12 @@
 	selection (Preserve Instances, an option). FBX and glTF lose V-Ray
 	cameras and lights, the log says so; the .vrscene writes the view when
 	the active viewport looks through a selected camera.
+
+	EXPORT checked before it writes, and its log kept (1.10): the production
+	renderer (V-Ray writes no .vrscene under another one), the images that
+	are not on disk, the export name (no space) and folder. The log of the
+	run is written next to the files as "<name> LOG.txt", with the warnings
+	grouped by kind and the list of the exported objects at its end.
 -----------------------------------------------------------------------------*/
 
 global aioli_roPhys2Vray      -- the tool window
@@ -62,7 +68,7 @@ global aioli_phys2vray_tab    -- set to 1 (EXPORT) or 2 (CONVERT) by a caller th
 	-- (declared global at the top of the file: scene callbacks are evaluated
 	--  in global scope and must be able to find the window by its name)
 	------------------------------------------------------------------------
-	rollout aioli_roPhys2Vray "aioli-phys2vray 1.9.1" width:300
+	rollout aioli_roPhys2Vray "aioli-phys2vray 1.10" width:300
 	(
 		----------------------------------------------------------------
 		-- STATE OF ONE RUN
@@ -110,6 +116,16 @@ global aioli_phys2vray_tab    -- set to 1 (EXPORT) or 2 (CONVERT) by a caller th
 		local vsObjs = #()          -- objects given a temporary material for the .vrscene...
 		local vsObjMats = #()       -- ...and their own material, put back after it
 		local vsConverted = 0       -- Physical Materials written as VRayMtl
+		-- log of a run (1.10)
+		local logFile = undefined   -- the "<name> LOG.txt" of an EXPORT, open while it runs
+		local logPath = ""          -- its path
+		local curMat = ""           -- name of the material being converted
+		local sumKinds = #()        -- kinds of warnings met in the run...
+		local sumCounts = #()       -- ...how many times each...
+		local sumMats = #()         -- ...and the materials concerned
+		local pendingWarns = #()    -- warnings raised before the log of an EXPORT is open
+		local pendingNotes = #()    -- plain lines raised before the log of an EXPORT is open
+		local exportDir = ""        -- folder EXPORT proposes ("": the folder of the .max file), More options
 
 		----------------------------------------------------------------
 		-- UI (1.9)
@@ -153,6 +169,12 @@ global aioli_phys2vray_tab    -- set to 1 (EXPORT) or 2 (CONVERT) by a caller th
 			tooltip:"Preserve Instances: instanced objects share one mesh in the .fbx, and Blender\nimports them as linked meshes. Off: every object gets its own copy of the mesh.\nThe FBX exporter's own setting is put back after the export."
 		checkbox chkUnwrap "Plug the texture found inside other maps" pos:[24,264] checked:true \
 			tooltip:"FBX and glTF only carry plain bitmaps: an Output, Color Correction, Triplanar... is lost on the way.\nOn: a map holding a single texture is replaced by that texture (what the map did is lost, the log says so).\nOff: the map is plugged as it is, and Blender will not see its texture.\nV-RAY -> PHYSICAL (CONVERT tab) reads this setting too."
+		-- 1.10: the folder the file dialog opens in
+		button btnDir "Export folder..." pos:[24,288] width:150 height:20 \
+			tooltip:"The folder EXPORT SELECTION proposes, whatever the scene (a library inbox, say).\nRemembered on this machine."
+		button btnDirClear "Scene folder" pos:[178,288] width:112 height:20 \
+			tooltip:"Back to the default: EXPORT SELECTION proposes the folder of the .max file."
+		label lblDir "" pos:[24,312] width:266 height:28
 
 		-- CONVERT tab
 		label lblCnvCap "Changes the materials of the selection, in the scene.\nCtrl+Z to go back." pos:[10,64] width:280 height:28
@@ -190,12 +212,101 @@ global aioli_phys2vray_tab    -- set to 1 (EXPORT) or 2 (CONVERT) by a caller th
 		----------------------------------------------------------------
 		-- SMALL HELPERS
 		----------------------------------------------------------------
-		fn logLine s = format "%\n" s
+		-- The Listener, and the log file of an EXPORT while one is open (1.10)
+		fn logLine s =
+		(
+			format "%\n" s
+			if logFile != undefined do try (format "%\n" s to:logFile) catch ()
+		)
 
-		fn warn s =
+		-- The log file only: long lists the Listener does not need (1.10)
+		fn fileLine s =
+		(
+			if logFile != undefined do try (format "%\n" s to:logFile) catch ()
+		)
+
+		-- kind (1.10): a short label. The warnings of one kind are counted,
+		-- with the materials they were met on, for the summary of the run.
+		fn warn s kind:"" =
 		(
 			warnCount += 1
 			format "    ! %\n" s
+			if logFile != undefined do try (format "    ! %\n" s to:logFile) catch ()
+			if kind != "" do
+			(
+				local k = findItem sumKinds kind
+				if k == 0 do
+				(
+					append sumKinds kind
+					append sumCounts 0
+					append sumMats #()
+					k = sumKinds.count
+				)
+				sumCounts[k] = sumCounts[k] + 1
+				if curMat != "" do appendIfUnique sumMats[k] curMat
+			)
+		)
+
+		fn sumReset =
+		(
+			curMat = ""
+			sumKinds = #()
+			sumCounts = #()
+			sumMats = #()
+		)
+
+		-- The warnings of the run by kind, one line each with its materials:
+		-- a long log repeats the same warning on many materials (1.10)
+		fn logSummary =
+		(
+			if sumKinds.count > 0 do
+			(
+				logLine ""
+				logLine "Warnings by kind"
+				for i = 1 to sumKinds.count do
+				(
+					local s = "    " + sumKinds[i] + " x" + (sumCounts[i] as string)
+					local ms = sumMats[i]
+					if ms.count > 0 do
+					(
+						s += ": "
+						for j = 1 to (amin ms.count 24) do s += (if j > 1 then ", " else "") + "\"" + ms[j] + "\""
+						if ms.count > 24 do s += "..."
+					)
+					logLine s
+				)
+			)
+		)
+
+		-- The log file of an EXPORT: "<name> LOG.txt" next to the exported
+		-- files, so that the log travels with them (1.10)
+		fn logClose =
+		(
+			if logFile != undefined do
+			(
+				local f = logFile
+				logFile = undefined
+				try (close f) catch ()
+			)
+		)
+
+		fn logOpen paths =
+		(
+			logClose()
+			logPath = ""
+			local stem = undefined
+			for p in paths while stem == undefined do
+				if p != undefined do stem = (getFilenamePath p) + (getFilenameFile p)
+			if stem != undefined do
+			(
+				logPath = stem + " LOG.txt"
+				try (logFile = createFile logPath) catch (logFile = undefined)
+				if logFile == undefined do
+				(
+					append pendingWarns ("log file not written: " + logPath)
+					logPath = ""
+				)
+			)
 		)
 
 		-- Seconds since a timeStamp(), for the log (timeStamp restarts at midnight)
@@ -614,8 +725,8 @@ global aioli_phys2vray_tab    -- set to 1 (EXPORT) or 2 (CONVERT) by a caller th
 
 		-- Transfer function (color_space) of a VRayBitmap: 0 none, 1 inverse
 		-- gamma, 2 sRGB, 3 from 3ds Max. Data maps get none (linear). Colour
-		-- maps get sRGB, what 8-bit and 16-bit textures are written in (asked
-		-- for by victor.oli in 1.5, instead of "from 3ds Max"), except
+		-- maps get sRGB, what 8-bit and 16-bit textures are written in (chosen
+		-- in 1.5 after a test, instead of "from 3ds Max"), except
 		-- floating-point files (EXR, HDR), already linear: none. With "Data maps
 		-- in linear" off, a data map gets "from 3ds Max". Returns #(code, label).
 		fn transferFor bt isData =
@@ -1638,11 +1749,266 @@ global aioli_phys2vray_tab    -- set to 1 (EXPORT) or 2 (CONVERT) by a caller th
 			)
 		)
 
+		-- File of an image map (Bitmap or VRayBitmap), resolved like 3ds Max
+		-- would; "" when it has none (1.10)
+		fn imageFile m =
+		(
+			local f = ""
+			if isKindOf m BitmapTexture then
+				f = bitmapFile m
+			else if m != undefined do
+			(
+				local v = getP m #HDRIMapName
+				if isKindOf v String do f = v
+				if f != "" and not (doesFileExist f) do
+				(
+					local ff = ""
+					try (ff = mapPaths.getFullFilePath f) catch (ff = "")
+					if ff != undefined and ff != "" do f = ff
+				)
+			)
+			f
+		)
+
+		-- File of the image a slot ends up reading: the map itself, or the one
+		-- image under it; "" when there is none or several (1.10)
+		fn innerImageFile m =
+		(
+			local f = ""
+			if isImageMap m then
+				f = imageFile m
+			else if m != undefined do
+			(
+				local imgs = #()
+				collectImages m imgs #()
+				if imgs.count == 1 do f = imageFile imgs[1]
+			)
+			f
+		)
+
+		-- 1.10: an image of the same name and another format next to a file
+		-- that neither 3ds Max's Bitmap, FBX nor Blender read (.tx); "" if none
+		fn siblingImage f =
+		(
+			local r = ""
+			local stem = (getFilenamePath f) + (getFilenameFile f)
+			for ext in #(".png", ".jpg", ".jpeg", ".tif", ".tiff", ".exr", ".tga", ".bmp") while r == "" do
+				if doesFileExist (stem + ext) do r = stem + ext
+			r
+		)
+
+		-- 1.10: what the name of a normal map file says of the way it was
+		-- written: #gl (OpenGL, Y+), #dx (DirectX, Y-), or undefined
+		fn normalNameSays f =
+		(
+			local r = undefined
+			if f != "" do
+			(
+				local n = toLower (getFilenameFile f)
+				for pt in #("*opengl*", "*normalgl*", "*normal_gl*", "*normal-gl*", "*nor_gl*", "*nrm_gl*", "*_gl", "*-gl", "*_gl_*") while r == undefined do
+					if matchPattern n pattern:pt do r = #gl
+				for pt in #("*directx*", "*normaldx*", "*normal_dx*", "*normal-dx*", "*nor_dx*", "*nrm_dx*", "*_dx", "*-dx", "*_dx_*") while r == undefined do
+					if matchPattern n pattern:pt do r = #dx
+			)
+			r
+		)
+
+		-- 1.10: what the name of a texture file says it holds: #color, #rough,
+		-- #normal, #height, #metal, or undefined. The last word that says
+		-- something wins ("Metal_coated_100_Roughness" is a roughness map).
+		fn nameSaysRole f =
+		(
+			local r = undefined
+			if f != "" do
+			(
+				local toks = filterString (toLower (getFilenameFile f)) "_-. "
+				for t in toks do
+				(
+					if (matchPattern t pattern:"normal*") or t == "nrm" or t == "nor" then r = #normal
+					else if t == "roughness" or t == "rough" or t == "glossiness" or t == "gloss" then r = #rough
+					else if t == "displacement" or t == "disp" or t == "height" then r = #height
+					else if t == "metalness" or t == "metallic" or t == "metal" then r = #metal
+					else if t == "basecolor" or t == "albedo" or t == "diffuse" do r = #color
+				)
+			)
+			r
+		)
+
+		fn roleLabel r =
+		(
+			local s = "a colour"
+			if r == #rough then s = "a roughness / glossiness"
+			else if r == #normal then s = "a normal map"
+			else if r == #height then s = "a height / displacement"
+			else if r == #metal do s = "a metalness"
+			s
+		)
+
+		-- 1.10: the name of the file a Physical slot got against what the slot
+		-- reads (a roughness file read as a normal map, a displacement file in
+		-- the base colour...): the scene may be wired wrong. Returns the
+		-- sentence to warn with, or "". Only clear contradictions: a colour
+		-- file in a data slot is common practice and is not one.
+		fn slotNameClash em pslot =
+		(
+			local msg = ""
+			local ps = toLower pslot
+			if classOf em == Normal_Bump then
+			(
+				local f = innerImageFile (getP em #normal_map)
+				local role = nameSaysRole f
+				if role != undefined and role != #normal do
+					msg = "\"" + (filenameFromPath f) + "\" is read as a normal map, its name says " + (roleLabel role)
+			)
+			else
+			(
+				local f = innerImageFile em
+				local role = nameSaysRole f
+				local bad = false
+				if role != undefined do
+				(
+					if matchPattern ps pattern:"*color_map" then bad = (role != #color)
+					else if role == #normal then bad = true
+					else if ps == "metalness_map" then bad = (role == #rough)
+					else if ps == "roughness_map" do bad = (role == #metal)
+				)
+				if bad do msg = "\"" + (filenameFromPath f) + "\" is plugged in " + pslot + ", its name says " + (roleLabel role)
+			)
+			msg
+		)
+
+		fn clampColor c =
+		(
+			local r = c
+			if isKindOf c Color do
+				r = color (amax 0.0 (amin c.r 255.0)) (amax 0.0 (amin c.g 255.0)) (amax 0.0 (amin c.b 255.0))
+			r
+		)
+
+		-- 1.10: a map that is one flat colour (a VRayColor, a Color Map with no
+		-- texture in it). FBX and glTF cannot carry it, but its colour can go
+		-- to the swatch of the slot. Returns #(colour, note) - note says what
+		-- of the map is not in that colour - or undefined for any other map.
+		fn solidColorOf m =
+		(
+			local r = undefined
+			if m != undefined do
+			(
+				local cn = (classOf m) as string
+				if cn == "VRayColor" then
+				(
+					local c = getP m #color
+					if isKindOf c Color do
+					(
+						local note = ""
+						local mul = num (getP m #rgb_multiplier) 1.0
+						if (abs (mul - 1.0)) > 0.0001 do c = c * mul
+						local gm = getP m #gamma_correction
+						if (isKindOf gm Number) and gm != 0 do
+							note = "its gamma correction (mode " + (gm as string) + ") is not applied"
+						r = #(c, note)
+					)
+				)
+				else if cn == "ColorMap" do
+				(
+					local sub = getP m #map
+					local subOn = (getP m #mapEnabled) != false
+					local c = getP m #solidcolor
+					if (sub == undefined or not subOn) and (isKindOf c Color) do
+					(
+						local note = ""
+						local gn = num (getP m #gain) 1.0
+						if (abs (gn - 1.0)) > 0.0001 do c = c * gn
+						local g = num (getP m #gamma) 1.0
+						if (abs (g - 1.0)) > 0.0001 do
+							note = "its gamma " + (fmtVal g) + " is not applied"
+						r = #(c, note)
+					)
+				)
+			)
+			r
+		)
+
+		-- 1.10: the settings of a map that differ from a new one of its class,
+		-- on one line: what is lost when the map is left out can be redone by
+		-- hand in Blender. Numbers, booleans and colours only; "" when nothing
+		-- differs or the class cannot be created.
+		fn mapSettings m =
+		(
+			local s = ""
+			local fresh = undefined
+			try (fresh = createInstance (classOf m)) catch (fresh = undefined)
+			if fresh != undefined do
+			(
+				local names = #()
+				try (names = getPropNames m) catch (names = #())
+				local n = 0
+				for p in names while n < 16 do
+				(
+					local v = getP m p
+					if (isKindOf v Number) or (isKindOf v BooleanClass) or (isKindOf v Color) do
+					(
+						local d = getP fresh p
+						if (v as string) != (d as string) do
+						(
+							s += (if n > 0 then ", " else "") + (p as string) + " " + (fmtVal v)
+							n += 1
+						)
+					)
+				)
+				-- a Color Correction that reads one channel as grey: the texture
+				-- plugged in its place is not the grey it gave
+				if ((classOf m) as string) == "Color_Correction" do
+				(
+					local mono = (getP m #rewireMode) == 1 or \
+						((getP m #rewireR) == 8 and (getP m #rewireG) == 8 and (getP m #rewireB) == 8)
+					if mono do s += (if s == "" then "" else "; ") + "monochrome (it gave a grey image)"
+				)
+			)
+			s
+		)
+
+		-- 1.10: what a container material holds besides its first sub-material,
+		-- which is all FBX and glTF get of it
+		fn containerLost m =
+		(
+			local parts = #()
+			local n = 0
+			try (n = getNumSubMtls m) catch (n = 0)
+			for i = 2 to n do
+			(
+				local sm = undefined
+				try (sm = getSubMtl m i) catch (sm = undefined)
+				if sm != undefined do append parts ("material \"" + sm.name + "\"")
+			)
+			local k = 0
+			try (k = getNumSubTexmaps m) catch (k = 0)
+			for i = 1 to k do
+			(
+				local tm = undefined
+				try (tm = getSubTexmap m i) catch (tm = undefined)
+				if tm != undefined do append parts ("map " + (describeMap tm 0))
+			)
+			local s = ""
+			if parts.count > 0 do
+			(
+				s = "; left out: "
+				for i = 1 to (amin parts.count 8) do s += (if i > 1 then ", " else "") + parts[i]
+				if parts.count > 8 do s += "..."
+			)
+			s
+		)
+
 		-- A Bitmap reading the same file the same way as a VRayBitmap. Data maps
 		-- are read in linear in Max too (Blender sets its own colour spaces on
 		-- import, this is for the Max viewport and render).
+		-- 1.10: a VRayBitmap without a file gives nothing (undefined): an empty
+		-- Bitmap in a slot is worse than an empty slot. A .tx file, which the
+		-- Bitmap, FBX and Blender do not read, is replaced by an image of the
+		-- same name found next to it.
 		fn rvBitmap vb isData cm =
 		(
+			local bt = undefined
 			local f = getP vb #HDRIMapName
 			if f == undefined do f = ""
 			if f != "" and not (doesFileExist f) do
@@ -1651,50 +2017,74 @@ global aioli_phys2vray_tab    -- set to 1 (EXPORT) or 2 (CONVERT) by a caller th
 				try (ff = mapPaths.getFullFilePath f) catch (ff = "")
 				if ff != undefined and ff != "" do f = ff
 			)
-			local bt = Bitmaptexture name:vb.name
 			if f == "" then
-				warn ("\"" + vb.name + "\": the VRayBitmap has no file")
-			else if not (setP bt #filename f) do
-				warn ("\"" + vb.name + "\": file not set on the Bitmap: " + f)
-			-- tiling, offset, angle, map channel, blur
-			local vc = getP vb #coords
-			local bc = getP bt #coords
-			if vc != undefined and bc != undefined then copyProps vc bc
-			else warn ("\"" + vb.name + "\": UVW coordinates not copied")
-			-- output (RGB level, invert, curve)
-			local vo = getP vb #output
-			local bo = getP bt #output
-			if vo != undefined and bo != undefined do copyProps vo bo
-			-- what the mono / RGB outputs read (an alpha cutout reads the alpha)
-			for p in #(#monoOutput, #rgbOutput, #alphaSource) do
+				warn ("VRayBitmap \"" + vb.name + "\" has no file: nothing is plugged in its place") kind:"VRayBitmap without a file"
+			else
 			(
-				local v = getP vb p
-				if (isKindOf v Number) and v != 0 and not (setP bt p v) do
-					warn ("\"" + vb.name + "\": " + (p as string) + " " + (v as string) + " not set on the Bitmap")
-			)
-			local mt = getP vb #maptype
-			if (isKindOf mt Number) and mt != 4 do
-				warn ("\"" + vb.name + "\": mapping type " + (mt as string) + ", not 3ds Max standard (UVW): the Bitmap reads the UVs")
-			if (getP vb #mapSource) != undefined and not rvRndWarned do
-			(
-				rvRndWarned = true
-				warn "UVW randomizers are not carried over: the Bitmaps read the plain UVs (FBX, glTF and Blender do not know them)"
-			)
-			local cs = getP vb #color_space
-			local lin = (isData or cs == 0) and f != "" and (doesFileExist f)
-			if lin do
-			(
-				if cm[1] and cm[2] == undefined then
-					warn ("\"" + (filenameFromPath f) + "\" not read as linear (no Raw colour space in the OCIO config)")
-				else
+				local isTx = (toLower (getFilenameType f)) == ".tx"
+				if isTx do
 				(
-					local res = linearize bt cm[2]
-					if not res[1] do warn ("\"" + (filenameFromPath f) + "\" not read as linear: " + res[2])
+					local alt = siblingImage f
+					if alt != "" then
+					(
+						logLine ("    \"" + (filenameFromPath f) + "\": 3ds Max's Bitmap, FBX and Blender do not read .tx, \"" + \
+							(filenameFromPath alt) + "\" found next to it is used for the FBX / glTF")
+						f = alt
+						isTx = false
+					)
+					else
+						warn ("\"" + (filenameFromPath f) + "\": a .tx file, which 3ds Max's Bitmap, FBX and Blender do not read, and no image of the same name next to it: " + \
+							"this texture is missing from the FBX / glTF (the .vrscene keeps the .tx)") kind:".tx texture, missing from the FBX / glTF"
 				)
+				bt = Bitmaptexture name:vb.name
+				if not (setP bt #filename f) do
+					warn ("\"" + vb.name + "\": file not set on the Bitmap: " + f)
+				-- tiling, offset, angle, map channel, blur
+				local vc = getP vb #coords
+				local bc = getP bt #coords
+				if vc != undefined and bc != undefined then copyProps vc bc
+				else warn ("\"" + vb.name + "\": UVW coordinates not copied")
+				-- output (RGB level, invert, curve)
+				local vo = getP vb #output
+				local bo = getP bt #output
+				if vo != undefined and bo != undefined do copyProps vo bo
+				-- what the mono / RGB outputs read (an alpha cutout reads the alpha)
+				for p in #(#monoOutput, #rgbOutput, #alphaSource) do
+				(
+					local v = getP vb p
+					if (isKindOf v Number) and v != 0 and not (setP bt p v) do
+						warn ("\"" + vb.name + "\": " + (p as string) + " " + (v as string) + " not set on the Bitmap")
+				)
+				local mt = getP vb #maptype
+				if (isKindOf mt Number) and mt != 4 do
+					warn ("\"" + vb.name + "\": mapping type " + (mt as string) + ", not 3ds Max standard (UVW): the Bitmap reads the UVs")
+				if (getP vb #mapSource) != undefined and not rvRndWarned do
+				(
+					rvRndWarned = true
+					warn "UVW randomizers are not carried over: the Bitmaps read the plain UVs (FBX, glTF and Blender do not know them)"
+				)
+				local cs = getP vb #color_space
+				local lin = (isData or cs == 0) and (doesFileExist f) and not isTx
+				if lin do
+				(
+					if cm[1] and cm[2] == undefined then
+						warn ("\"" + (filenameFromPath f) + "\" not read as linear (no Raw colour space in the OCIO config)")
+					else
+					(
+						local res = linearize bt cm[2]
+						if not res[1] do warn ("\"" + (filenameFromPath f) + "\" not read as linear: " + res[2])
+					)
+				)
+				-- the same VRayBitmap read both ways gives two Bitmaps of the same
+				-- name: the log says which one this is
+				local twin = false
+				for i = 1 to rvMapSrc.count while not twin do
+					if rvMapSrc[i] == vb and rvMapData[i] != isData do twin = true
+				logLine ("    VRayBitmap -> Bitmap: " + (filenameFromPath f) + \
+					(if not (doesFileExist f) then "  MISSING" else "") + (if lin then "  (linear)" else "") + \
+					(if twin then ("  (a second Bitmap: this VRayBitmap is also read as " + (if isData then "colour" else "data") + ")") else ""))
+				append rvBuilt bt
 			)
-			logLine ("    VRayBitmap -> Bitmap: " + (if f == "" then "(no file)" else (filenameFromPath f)) + \
-				(if f != "" and not (doesFileExist f) then "  MISSING" else "") + (if lin then "  (linear)" else ""))
-			append rvBuilt bt
 			bt
 		)
 
@@ -1727,14 +2117,42 @@ global aioli_phys2vray_tab    -- set to 1 (EXPORT) or 2 (CONVERT) by a caller th
 						local bIn = getP m #bump_map
 						local nOut = exportMap nIn true cm
 						local bOut = exportMap bIn true cm
-						-- the green flip says how the file was written: flipped = OpenGL
+						-- the green flip says how the scene reads the file: flipped = as
+						-- OpenGL. 1.10: the file name is read too (NormalGL, NormalDX...);
+						-- when the two disagree the tool says so and concludes nothing.
 						local green = if isV then ((getP m #flip_green) == true) else ((getAny m #(#flipgreen, #flip_green)) == true)
-						if nIn != undefined and not green do
-							warn ("normal map \"" + m.name + "\" is read without green flip, so its file is DirectX: Blender reads OpenGL, its green will be inverted there")
+						if nIn != undefined do
+						(
+							local nf = innerImageFile nIn
+							local says = normalNameSays nf
+							local tag = "normal map \"" + m.name + "\"" + (if nf == "" then "" else (" [" + (filenameFromPath nf) + "]"))
+							if not green then
+							(
+								if says == #gl then
+									warn (tag + " is read without green flip (as DirectX), but its file name says OpenGL: check its relief in 3ds Max. Blender reads OpenGL: the file is right there") \
+										kind:"normal map: file name and green flip disagree (check in 3ds Max)"
+								else if says == #dx then
+									warn (tag + " is a DirectX file (its name says so, and it is read without green flip): Blender reads OpenGL, its green will be inverted there") \
+										kind:"normal map DirectX: green inverted in Blender"
+								else
+									warn (tag + " is read without green flip: a DirectX file if this scene reads it right (its name does not say). Blender reads OpenGL: its green would be inverted there") \
+										kind:"normal map read as DirectX (not said by its file name)"
+							)
+							else if says == #dx do
+								warn (tag + " is read with its green flipped (as OpenGL), but its file name says DirectX: check its relief in 3ds Max. In Blender its green will be inverted") \
+									kind:"normal map: file name and green flip disagree (check in 3ds Max)"
+						)
 						local space = if isV then (getP m #normal_map_type) else (getP m #method)
 						if (isKindOf space Number) and space != 0 do
 							warn ("normal map \"" + m.name + "\" is not in tangent space: Blender expects tangent space")
-						if isV or nOut != nIn or bOut != bIn then
+						if nOut == undefined and bOut == undefined then
+						(
+							-- 1.10: nothing left to read (VRayBitmaps without a file)
+							if nIn != undefined or bIn != undefined do
+								warn (cn + " \"" + m.name + "\": its maps have no file, nothing is plugged") kind:"VRayBitmap without a file"
+							r = undefined
+						)
+						else if isV or nOut != nIn or bOut != bIn do
 						(
 							local nb = Normal_Bump name:m.name
 							if isV then
@@ -1771,14 +2189,20 @@ global aioli_phys2vray_tab    -- set to 1 (EXPORT) or 2 (CONVERT) by a caller th
 						if chkUnwrap.checked and imgs.count == 1 then
 						(
 							r = exportMap imgs[1] isData cm
-							warn (cn + " \"" + m.name + "\" left out, the texture inside plugged directly: what the " + cn + " did is lost")
+							warn (cn + " \"" + m.name + "\" left out, the texture inside plugged directly: what the " + cn + " did is lost") \
+								kind:(cn + " left out, its texture plugged directly")
+							-- 1.10: what it did, so that it can be redone in Blender
+							local st = ""
+							try (st = mapSettings m) catch (st = "")
+							if st != "" do logLine ("      its settings: " + st)
 						)
 						else
 						(
 							local nv = 0
 							for i in imgs where not (isKindOf i BitmapTexture) do nv += 1
 							warn (cn + " \"" + m.name + "\" plugged as it is: FBX / glTF only carry plain bitmaps, Blender will not see it" + \
-								(if nv > 0 then " (the VRayBitmaps inside stay VRayBitmaps)" else ""))
+								(if nv > 0 then " (the VRayBitmaps inside stay VRayBitmaps)" else "")) \
+								kind:(cn + " plugged as it is: to bake, FBX / glTF do not carry it")
 						)
 					)
 					append rvMapSrc m
@@ -1813,7 +2237,12 @@ global aioli_phys2vray_tab    -- set to 1 (EXPORT) or 2 (CONVERT) by a caller th
 						logLine ("    " + vslot + " -> " + pslot + (if isOn then "" else " [off]") + "   " + (describeMap em 1))
 						local mul = vMult vm vslot
 						if warnAmount and isOn and mul < 99.9 do
-							warn (vslot + " amount " + (pct mul) + " not carried: the map is plugged at 100%")
+							warn (vslot + " amount " + (pct mul) + " not carried: the map is plugged at 100%") kind:"map amount not carried (plugged at 100%)"
+						-- 1.10: a file whose name contradicts the slot it is read in
+						local clash = ""
+						try (clash = slotNameClash em pslot) catch (clash = "")
+						if clash != "" do
+							warn (clash + ": check it in the 3ds Max scene") kind:"file name and channel disagree (check in 3ds Max)"
 					)
 				)
 			)
@@ -1835,7 +2264,28 @@ global aioli_phys2vray_tab    -- set to 1 (EXPORT) or 2 (CONVERT) by a caller th
 			local dc = getP vm #diffuse
 			if isKindOf dc Color do setP pm #base_color dc
 			setP pm #base_weight 1.0
-			if (pplug pm "base_color_map" (getP vm #texmap_diffuse) vm "texmap_diffuse" false cm warnAmount:false) and (vOn vm "texmap_diffuse") do
+			local dMap = getP vm #texmap_diffuse
+			-- 1.10: a flat colour map (VRayColor, Color Map) goes to the swatch,
+			-- blended with it by the map amount as V-Ray does; FBX and glTF
+			-- would not carry the map
+			local dSolid = undefined
+			if dMap != undefined and (vOn vm "texmap_diffuse") do
+				try (dSolid = solidColorOf dMap) catch (dSolid = undefined)
+			if dSolid != undefined then
+			(
+				local a = (vMult vm "texmap_diffuse") / 100.0
+				if a > 1.0 do a = 1.0
+				if a < 0.0 do a = 0.0
+				local mixed = dSolid[1]
+				if a < 0.999 and (isKindOf dc Color) do mixed = (dSolid[1] * a) + (dc * (1.0 - a))
+				mixed = clampColor mixed
+				setP pm #base_color mixed
+				appendIfUnique rvUsed "texmap_diffuse"
+				logLine ("    texmap_diffuse: " + (describeMap dMap 0) + ", a flat colour" + (if a < 0.999 then (" at " + (pct (a * 100.0))) else "") + \
+					" -> base colour " + (fmtVal mixed) + ", the map is left out")
+				if dSolid[2] != "" do warn ("texmap_diffuse, " + (describeMap dMap 0) + ": " + dSolid[2] + ", check the base colour") kind:"flat colour map: gamma not applied"
+			)
+			else if (pplug pm "base_color_map" dMap vm "texmap_diffuse" false cm warnAmount:false) and (vOn vm "texmap_diffuse") do
 			(
 				local dm = vMult vm "texmap_diffuse"
 				if dm < 99.9 do
@@ -1848,7 +2298,7 @@ global aioli_phys2vray_tab    -- set to 1 (EXPORT) or 2 (CONVERT) by a caller th
 						logLine ("    diffuse map amount " + (pct dm) + " on a black swatch -> base weight " + (fmtVal (dm / 100.0)))
 					)
 					else
-						warn ("texmap_diffuse amount " + (pct dm) + " blends with the colour swatch: not carried, the map is plugged at 100%")
+						warn ("texmap_diffuse amount " + (pct dm) + " blends with the colour swatch: not carried, the map is plugged at 100%") kind:"map amount not carried (plugged at 100%)"
 				)
 			)
 			setP pm #diff_roughness (num (getP vm #diffuse_roughness) undefined)
@@ -1856,7 +2306,7 @@ global aioli_phys2vray_tab    -- set to 1 (EXPORT) or 2 (CONVERT) by a caller th
 
 			-- reflection -------------------------------------------------
 			if (getP vm #reflection_fresnel) == false do
-				warn "reflection without Fresnel: the Physical always applies Fresnel, reflections get weaker facing the camera"
+				warn "reflection without Fresnel: the Physical always applies Fresnel, reflections get weaker facing the camera" kind:"reflection without Fresnel"
 			local rc = getP vm #reflection
 			local rMap = getP vm #texmap_reflection
 			-- a map switched off leaves the swatch in charge, as in V-Ray
@@ -1880,13 +2330,31 @@ global aioli_phys2vray_tab    -- set to 1 (EXPORT) or 2 (CONVERT) by a caller th
 				)
 			)
 
+			-- refraction, read here: the IOR below depends on it -----------
+			local fc = getP vm #refraction
+			local fMap = getP vm #texmap_refraction
+			local tr = 0.0
+			local tc = white
+			if isKindOf fc Color do
+			(
+				local mx = amax #(fc.r, fc.g, fc.b)
+				tr = mx / 255.0
+				if mx > 0.5 do tc = fc * (255.0 / mx)
+			)
+			local fOn = fMap != undefined and (vOn vm "texmap_refraction")
+
 			-- IOR: the Physical has one, for reflection and refraction ------
+			-- Unlocked, the reflection IOR is kept, except (1.10) on a material
+			-- that is mostly transparent: a glass with a reflection IOR of 2.2
+			-- and a refraction IOR of 1.517 must go on refracting like glass.
 			local lock = (getP vm #reflection_lockIOR) != false
 			local tIor = num (getP vm #refraction_ior) undefined
 			local rIor = num (getP vm #reflection_ior) undefined
-			local ior = if lock or rIor == undefined then tIor else rIor
+			local glassy = fOn or tr > 0.5
+			local useRefl = (not lock) and rIor != undefined and not (glassy and tIor != undefined)
+			local ior = if useRefl then rIor else tIor
 			setP pm #trans_ior ior
-			local iorSlot = if lock then "texmap_refractionIOR" else "texmap_reflectionIOR"
+			local iorSlot = if useRefl then "texmap_reflectionIOR" else "texmap_refractionIOR"
 			pplug pm "trans_ior_map" (getP vm (iorSlot as name)) vm iorSlot true cm
 
 			-- roughness --------------------------------------------------
@@ -1902,7 +2370,7 @@ global aioli_phys2vray_tab    -- set to 1 (EXPORT) or 2 (CONVERT) by a caller th
 			(
 				setP pm #roughness_inv true
 				setP pm #roughness g
-				warn "glossiness map (V-Ray roughness mode off): the Physical reads it with Inv on, FBX / glTF may drop that flag: in Blender, check the map is inverted"
+				warn "glossiness map (V-Ray roughness mode off): the Physical reads it with Inv on, FBX / glTF may drop that flag: in Blender, check the map is inverted" kind:"glossiness map: check it is inverted in Blender"
 			)
 			pplug pm "roughness_map" gMap vm "texmap_reflectionGlossiness" true cm
 
@@ -1910,25 +2378,23 @@ global aioli_phys2vray_tab    -- set to 1 (EXPORT) or 2 (CONVERT) by a caller th
 			setP pm #metalness (num (getP vm #reflection_metalness) 0.0)
 			pplug pm "metalness_map" (getP vm #texmap_metalness) vm "texmap_metalness" true cm
 
-			-- refraction -------------------------------------------------
-			local fc = getP vm #refraction
-			local fMap = getP vm #texmap_refraction
-			local tr = 0.0
-			local tc = white
-			if isKindOf fc Color do
-			(
-				local mx = amax #(fc.r, fc.g, fc.b)
-				tr = mx / 255.0
-				if mx > 0.5 do tc = fc * (255.0 / mx)
-			)
-			local fOn = fMap != undefined and (vOn vm "texmap_refraction")
+			-- refraction (fc, fMap, tr, tc, fOn: read above, before the IOR) --
+			-- 1.10: under 1% the refraction is black (a swatch of 0.9 / 255 gave
+			-- a transparency of 0.003, which Blender read as an alpha)
+			local tlOn = getP vm #translucency_on
+			local hasTl = (isKindOf tlOn Number) and tlOn != 0
 			if not fOn and fMap != undefined do
 				pplug pm "trans_color_map" fMap vm "texmap_refraction" false cm
-			if fOn or tr > 0.001 do
+			if fOn or tr > 0.01 then
 			(
-				-- IOR unlocked: the reflection one was kept above
+				-- IOR unlocked: one of the two was kept above
 				if not lock and rIor != undefined and tIor != undefined and (abs (rIor - tIor)) > 0.001 do
-					warn ("IOR unlocked: reflection IOR " + (fmtVal rIor) + " kept, refraction IOR " + (fmtVal tIor) + " lost (the Physical has one IOR)")
+				(
+					if useRefl then
+						warn ("IOR unlocked: reflection IOR " + (fmtVal rIor) + " kept, refraction IOR " + (fmtVal tIor) + " lost (the Physical has one IOR)") kind:"IOR unlocked: one of the two is lost"
+					else
+						warn ("IOR unlocked: refraction IOR " + (fmtVal tIor) + " kept, the material is mostly transparent; reflection IOR " + (fmtVal rIor) + " lost (the Physical has one IOR)") kind:"IOR unlocked: one of the two is lost"
+				)
 				if fOn then
 				(
 					setP pm #transparency 1.0
@@ -1943,10 +2409,21 @@ global aioli_phys2vray_tab    -- set to 1 (EXPORT) or 2 (CONVERT) by a caller th
 				-- fog: the colour reached at a depth
 				local fogC = getP vm #refraction_fogColor
 				local fogMap = getP vm #texmap_refraction_fog
+				-- 1.10: a flat colour map in the fog is the fog colour
+				local fogSolid = undefined
+				if fogMap != undefined and (vOn vm "texmap_refraction_fog") do
+					try (fogSolid = solidColorOf fogMap) catch (fogSolid = undefined)
+				if fogSolid != undefined do
+				(
+					logLine ("    texmap_refraction_fog: " + (describeMap fogMap 0) + ", a flat colour -> fog colour " + (fmtVal (clampColor fogSolid[1])) + ", the map is left out")
+					fogC = clampColor fogSolid[1]
+					fogMap = undefined
+					appendIfUnique rvUsed "texmap_refraction_fog"
+				)
 				if fogMap != undefined or ((isKindOf fogC Color) and not (isWhite fogC)) do
 				(
 					if fOn or not (isWhite tc) then
-						warn "refraction colour and fog colour both set: the Physical has one transparency colour, the refraction one is kept"
+						warn "refraction colour and fog colour both set: the Physical has one transparency colour, the refraction one is kept" kind:"refraction colour and fog colour both set"
 					else
 					(
 						local depth = num (getP vm #refraction_fogDepth) undefined
@@ -1985,7 +2462,19 @@ global aioli_phys2vray_tab    -- set to 1 (EXPORT) or 2 (CONVERT) by a caller th
 					pplug pm "trans_rough_map" rgMap vm "texmap_refractionGlossiness" true cm
 				)
 				if (getP vm #refraction_thinWalled) == true do setP pm #thin_walled true
-				warn "refraction: Blender reads an FBX transparency as alpha (see-through), not as glass: check it after the import"
+				warn "refraction: Blender reads an FBX transparency as alpha (see-through), not as glass: check it after the import" kind:"refraction: read as alpha by Blender from an FBX"
+			)
+			else
+			(
+				if tr > 0.0 do
+					logLine ("    refraction " + (fmtVal fc) + " is black (under 1%): no transparency written")
+				-- a fog map on a material that does not refract colours nothing,
+				-- unless the translucency reads it (warned further down)
+				if (getP vm #texmap_refraction_fog) != undefined and not hasTl do
+				(
+					appendIfUnique rvUsed "texmap_refraction_fog"
+					logLine ("    texmap_refraction_fog left out: the refraction is black, the fog colours nothing   " + (describeMap (getP vm #texmap_refraction_fog) 0))
+				)
 			)
 
 			-- opacity ----------------------------------------------------
@@ -2074,14 +2563,13 @@ global aioli_phys2vray_tab    -- set to 1 (EXPORT) or 2 (CONVERT) by a caller th
 			if (pplug pm "displacement_map" (getP vm #texmap_displacement) vm "texmap_displacement" true cm warnAmount:false) do
 			(
 				setP pm #displacement_map_amt ((vMult vm "texmap_displacement") / 100.0)
-				warn "displacement: check the amount (V-Ray and the Physical do not use the same scale)"
+				warn "displacement: check the amount (V-Ray and the Physical do not use the same scale)" kind:"displacement: check the amount"
 			)
 
 			-- what has no Physical counterpart here ----------------------
 			local an = num (getP vm #anisotropy) 0.0
-			if (abs an) > 0.001 do warn ("anisotropy " + (fmtVal an) + " not converted")
-			local tl = getP vm #translucency_on
-			if (isKindOf tl Number) and tl != 0 do warn "translucency (sub-surface) not converted"
+			if (abs an) > 0.001 do warn ("anisotropy " + (fmtVal an) + " not converted") kind:"anisotropy not converted"
+			if hasTl do warn "translucency (sub-surface) not converted" kind:"translucency (sub-surface) not converted"
 
 			-- any other map left in the VRayMtl is reported, never lost silently
 			for p in (getPropNames vm) do
@@ -2091,7 +2579,7 @@ global aioli_phys2vray_tab    -- set to 1 (EXPORT) or 2 (CONVERT) by a caller th
 					not (matchPattern ps pattern:"*_multiplier") and (findItem rvUsed ps) == 0 do
 				(
 					local v = getP vm p
-					if isMap v do warn (ps + " not transferred (no Physical counterpart handled): " + (describeMap v 0))
+					if isMap v do warn (ps + " not transferred (no Physical counterpart handled): " + (describeMap v 0)) kind:"map left in the VRayMtl, no Physical slot handled"
 				)
 			)
 			rvConverted += 1
@@ -2128,13 +2616,48 @@ global aioli_phys2vray_tab    -- set to 1 (EXPORT) or 2 (CONVERT) by a caller th
 			found
 		)
 
+		-- 1.10: a VRayLightMtl written as a Physical Material that only emits,
+		-- which FBX and glTF carry (they do not know the VRayLightMtl, and the
+		-- object came into Blender without a material). The luminance uses the
+		-- ratio of the VRayMtl self-illumination: a starting point, to check.
+		fn lightToPhysical lm cm =
+		(
+			local pm = PhysicalMaterial name:lm.name
+			setP pm #material_mode 1
+			setP pm #base_color black
+			setP pm #reflectivity 0.0
+			local c = getP lm #color
+			local mul = num (getP lm #multiplier) 1.0
+			setP pm #emission 1.0
+			setP pm #emit_color (if isKindOf c Color then c else white)
+			setP pm #emit_luminance (mul * 477.464)
+			logLine ("    colour " + (if isKindOf c Color then (fmtVal c) else "?") + " x" + (fmtVal mul) + " -> emission, luminance " + \
+				(fmtVal (mul * 477.464)) + " cd/m2 (the ratio of a VRayMtl self-illumination: check the strength in Blender)")
+			local tm = getP lm #texmap
+			if tm != undefined and (getP lm #texmap_on) != false do
+			(
+				local em = exportMap tm false cm
+				if em != undefined and (setP pm #emit_color_map em) do
+					logLine ("    texmap -> emit_color_map   " + (describeMap em 1))
+			)
+			local om = getP lm #opacity_texmap
+			if om != undefined and (getP lm #opacity_texmap_on) != false do
+			(
+				local eo = exportMap om true cm
+				if eo != undefined and (setP pm #cutout_map eo) do
+					logLine ("    opacity_texmap -> cutout_map   " + (describeMap eo 1))
+			)
+			pm
+		)
+
 		-- EXPORT: the material an object carries during the export. A VRayMtl
 		-- becomes a Physical; a Multi/Sub-Object holding one is copied with its
 		-- sub-materials converted; another container (VRay2SidedMtl,
 		-- VRayBlendMtl, VRayMtlWrapper...), which FBX and glTF do not know, is
-		-- replaced by its first sub-material. Nothing here enters the scene's
-		-- material tree: objects get these for the export and their own back
-		-- right after.
+		-- replaced by its first sub-material (1.10: the log names what is left
+		-- out); a VRayLightMtl becomes a Physical that emits (1.10). Nothing
+		-- here enters the scene's material tree: objects get these for the
+		-- export and their own back right after.
 		fn physFor m cm =
 		(
 			local r = m
@@ -2150,10 +2673,23 @@ global aioli_phys2vray_tab    -- set to 1 (EXPORT) or 2 (CONVERT) by a caller th
 					(
 						logLine ""
 						logLine ("\"" + m.name + "\" -> Physical Material")
+						curMat = m.name
 						try (r = toPhysical m cm)
 						catch
 						(
 							warn ("conversion failed, exported as it is: " + (getCurrentException()))
+							r = m
+						)
+					)
+					else if cn == "VRayLightMtl" then
+					(
+						logLine ""
+						logLine ("\"" + m.name + "\" (VRayLightMtl) -> Physical Material, emission only")
+						curMat = m.name
+						try (r = lightToPhysical m cm)
+						catch
+						(
+							warn ("conversion failed, exported as it is (Blender will not read it): " + (getCurrentException()))
 							r = m
 						)
 					)
@@ -2186,10 +2722,17 @@ global aioli_phys2vray_tab    -- set to 1 (EXPORT) or 2 (CONVERT) by a caller th
 						if sub != undefined then
 						(
 							r = physFor sub cm
-							warn (cn + " \"" + m.name + "\": FBX / glTF do not know it, its first sub-material \"" + sub.name + "\" is exported in its place")
+							local lost = ""
+							try (lost = containerLost m) catch (lost = "")
+							curMat = m.name
+							warn (cn + " \"" + m.name + "\": FBX / glTF do not know it, its first sub-material \"" + sub.name + "\" is exported in its place" + lost) \
+								kind:"container material: only its first sub-material is exported"
 						)
 						else if matchPattern cn pattern:"VRay*" do
-							warn (cn + " \"" + m.name + "\": no Physical counterpart, exported as it is (Blender will not read it)")
+						(
+							curMat = m.name
+							warn (cn + " \"" + m.name + "\": no Physical counterpart, exported as it is (Blender will not read it)") kind:"V-Ray material with no Physical counterpart"
+						)
 					)
 					append rvMatSrc m
 					append rvMatDst r
@@ -2219,6 +2762,7 @@ global aioli_phys2vray_tab    -- set to 1 (EXPORT) or 2 (CONVERT) by a caller th
 					(
 						logLine ""
 						logLine ("\"" + m.name + "\" -> VRayMtl (for the .vrscene only)")
+						curMat = m.name
 						try
 						(
 							r = convertMaterial m
@@ -2411,14 +2955,63 @@ global aioli_phys2vray_tab    -- set to 1 (EXPORT) or 2 (CONVERT) by a caller th
 			ok
 		)
 
-		-- Where to write: one dialog, the .fbx, .glb and .vrscene share the name
+		-- 1.10: a folder that exists (a scene moved and not saved again still
+		-- gives its old folder as maxFilePath). Two ways of asking, the second
+		-- in case the first does not exist on this 3ds Max.
+		fn dirExists d =
+		(
+			local ok = false
+			if d != undefined and d != "" do
+			(
+				local t = trimRight d "\\/"
+				try (ok = (doesDirectoryExist t) == true) catch (ok = false)
+				if not ok do try (ok = (getDirectories t).count > 0) catch (ok = false)
+			)
+			ok
+		)
+
+		fn withSlash d =
+		(
+			local r = d
+			if r != "" and r[r.count] != "\\" and r[r.count] != "/" do r += "\\"
+			r
+		)
+
+		-- 1.10: a name for the exported files: no character a path refuses,
+		-- and no space (scripts and command lines read such a name as it is)
+		fn safeStem n =
+		(
+			local r = trimRight (trimLeft n)
+			for c in #(":", "*", "?", "\"", "<", ">", "|", "/", "\\", " ") do r = substituteString r c "_"
+			if r == "" do r = "export"
+			r
+		)
+
+		-- Where to write: one dialog, the .fbx, .glb and .vrscene share the name.
+		-- 1.10: the dialog opens in the export folder of More options when one
+		-- is set, else in the folder of the .max file, when they exist; the
+		-- name typed loses its spaces.
 		fn exportPaths =
 		(
 			local base = "export"
 			if selection.count == 1 then base = selection[1].name
 			else if maxFileName != "" do base = getFilenameFile maxFileName
-			for c in #(":", "*", "?", "\"", "<", ">", "|", "/", "\\") do base = substituteString base c "_"
-			local dir = if maxFilePath != "" then maxFilePath else ((getDir #export) + "\\")
+			base = safeStem base
+			local dir = ""
+			if exportDir != "" and (dirExists exportDir) then dir = withSlash exportDir
+			else
+			(
+				if exportDir != "" do
+					append pendingNotes ("    the export folder of More options no longer exists: " + exportDir)
+				if maxFilePath != "" and (dirExists maxFilePath) then dir = withSlash maxFilePath
+				else
+				(
+					if maxFilePath != "" do
+						append pendingWarns ("the folder of the scene file no longer exists (" + maxFilePath + "): the scene was moved and not saved again? " + \
+							"Its texture paths may point to the old place too; the file dialog opened elsewhere")
+					dir = withSlash (getDir #export)
+				)
+			)
 			local ext = ".vrscene"
 			local types = "V-Ray scene (*.vrscene)|*.vrscene"
 			if chkGlb.checked do
@@ -2436,10 +3029,22 @@ global aioli_phys2vray_tab    -- set to 1 (EXPORT) or 2 (CONVERT) by a caller th
 			local r = undefined
 			if f != undefined do
 			(
-				local stem = (getFilenamePath f) + (getFilenameFile f)
+				local typed = getFilenameFile f
+				local clean = safeStem typed
+				local stem = (getFilenamePath f) + clean
 				r = #((if chkFbx.checked then stem + ".fbx" else undefined), \
 					(if chkGlb.checked then stem + ".glb" else undefined), \
 					(if chkVrscene.checked then stem + ".vrscene" else undefined))
+				if clean != typed do
+				(
+					append pendingNotes ("    name \"" + typed + "\" written as \"" + clean + "\": no space in the name of an export")
+					-- the dialog asked about the name as typed, not about this one
+					local there = ""
+					for p in r where p != undefined and (doesFileExist p) do there += "\n" + (filenameFromPath p)
+					if there != "" do
+						if not (queryBox ("The name is written without spaces: \"" + clean + "\".\nAlready in this folder:" + there + "\n\nReplace?") title:"aioli-phys2vray") do
+							r = undefined
+				)
 			)
 			r
 		)
@@ -2568,6 +3173,125 @@ global aioli_phys2vray_tab    -- set to 1 (EXPORT) or 2 (CONVERT) by a caller th
 			)
 		)
 
+		-- 1.10 (d) The images. Every image map under the materials of the
+		-- selection whose file is not on disk is named before anything is
+		-- written: the FBX would come without it, and the .vrscene would cite a
+		-- path Blender cannot open (a scene moved and not saved again, a
+		-- texture left on a desktop). .tx files are counted: only V-Ray reads
+		-- them.
+		fn collectMtlImages m acc visited =
+		(
+			if m != undefined and (findItem visited m) == 0 do
+			(
+				append visited m
+				local k = 0
+				try (k = getNumSubTexmaps m) catch (k = 0)
+				for i = 1 to k do
+				(
+					local tm = undefined
+					try (tm = getSubTexmap m i) catch (tm = undefined)
+					if isImageMap tm then appendIfUnique acc tm
+					else collectImages tm acc visited
+				)
+				local n = 0
+				try (n = getNumSubMtls m) catch (n = 0)
+				for i = 1 to n do
+				(
+					local sm = undefined
+					try (sm = getSubMtl m i) catch (sm = undefined)
+					collectMtlImages sm acc visited
+				)
+			)
+		)
+
+		fn exportImageCheck =
+		(
+			local imgs = #()
+			local visited = #()
+			for o in (selection as array) do
+			(
+				local m = undefined
+				try (m = o.material) catch (m = undefined)
+				collectMtlImages m imgs visited
+			)
+			local missing = #()
+			local nTx = 0
+			local nNone = 0
+			for im in imgs do
+			(
+				local f = imageFile im
+				-- a <UDIM> or other token in the name: not one file, not checked
+				local oneFile = (findString f "<") == undefined
+				if f == "" then
+					nNone += 1
+				else if oneFile and not (doesFileExist f) then
+				(
+					if (findItem missing f) == 0 do
+					(
+						append missing f
+						if missing.count <= 20 do
+							warn ("image not found on disk: " + f + "  (" + ((classOf im) as string) + " \"" + im.name + "\")") kind:"image not found on disk"
+					)
+				)
+				else if oneFile and (toLower (getFilenameType f)) == ".tx" do
+					nTx += 1
+			)
+			if missing.count > 20 do
+				warn (((missing.count - 20) as string) + " more image(s) not found on disk") kind:"image not found on disk"
+			logLine ("    " + (imgs.count as string) + " image map(s) under the materials of the selection" + \
+				(if missing.count > 0 then (", " + (missing.count as string) + " file(s) not found: missing from the FBX / glTF, their paths written as they are in the .vrscene") else ", every file found") + \
+				(if nTx > 0 then (", " + (nTx as string) + " .tx (only V-Ray reads them)") else "") + \
+				(if nNone > 0 then (", " + (nNone as string) + " without a file") else ""))
+		)
+
+		-- 1.10 (e) The production renderer: V-Ray's exporter writes no .vrscene
+		-- under another one (Arnold, Scanline...)
+		fn isVRayRenderer rn = ((matchPattern rn pattern:"*V_Ray*") or (matchPattern rn pattern:"*VRay*"))
+
+		-- 1.10: the exported objects, one line each, in the log file only:
+		-- vertices, faces, size and material tell a model already exported
+		-- under another name, or a scaled copy, without opening the files.
+		fn logObjects =
+		(
+			if logFile != undefined do
+			(
+				local u = "?"
+				try (u = (units.SystemScale as string) + " " + (units.SystemType as string)) catch (u = "?")
+				fileLine ""
+				fileLine ("Objects (name | class | vertices | faces | size X x Y x Z, system unit " + u + " | material | same base object as)")
+				local bases = #()
+				local firsts = #()
+				for o in (selection as array) do
+				(
+					local row = "    " + o.name + " | " + ((classOf o) as string)
+					if (superClassOf o) == GeometryClass and (classOf o) != Targetobject do
+					(
+						local pc = undefined
+						try (pc = getPolygonCount o) catch (pc = undefined)
+						row += " | " + (if pc != undefined then ((pc[2] as string) + " | " + (pc[1] as string)) else "? | ?")
+						local d = undefined
+						try (d = o.max - o.min) catch (d = undefined)
+						row += " | " + (if d != undefined then ((fmtVal d.x) + " x " + (fmtVal d.y) + " x " + (fmtVal d.z)) else "?")
+						local mn = "-"
+						try (if o.material != undefined do mn = ((classOf o.material) as string) + " \"" + o.material.name + "\"") catch (mn = "-")
+						row += " | " + mn
+						local b = undefined
+						try (b = o.baseObject) catch (b = undefined)
+						local k = if b == undefined then 0 else (findItem bases b)
+						if b != undefined and k == 0 then
+						(
+							append bases b
+							append firsts o.name
+							row += " | -"
+						)
+						else
+							row += " | " + (if k > 0 then firsts[k] else "-")
+					)
+					fileLine row
+				)
+			)
+		)
+
 		-- EXPORT: temporary materials on the selected objects, the files, then
 		-- every object gets its own material back, whatever happened before.
 		-- The .vrscene is written last, with the objects' own materials, the
@@ -2578,21 +3302,32 @@ global aioli_phys2vray_tab    -- set to 1 (EXPORT) or 2 (CONVERT) by a caller th
 			local needPhys = (paths[1] != undefined) or (paths[2] != undefined)
 			local prepared = needPhys
 			logLine ""
-			logLine "Before the export (1.9.1)"
+			logLine "Before the export (1.10)"
+			-- what was found before the log was open (name, folder, renderer)
+			try
+			(
+				for s in pendingNotes do logLine s
+				for s in pendingWarns do warn s
+			)
+			catch ()
+			pendingNotes = #()
+			pendingWarns = #()
 			try (exportSpaceCheck()) catch (warn ("rendering space check failed: " + (getCurrentException())))
 			try (exportForeignCheck()) catch (warn ("material check failed: " + (getCurrentException())))
+			try (exportImageCheck()) catch (warn ("image check failed: " + (getCurrentException())))
 			local vsPrepared = false    -- materials were built for the .vrscene in this run
 			local vsAllBack = true      -- every object got its own material back after the .vrscene
+			local asIs = #()            -- 1.10: objects that keep their own material in the FBX / glTF, and why
 			if needPhys do try
 			(
 				for o in (selection as array) do
 				(
 					local m = undefined
 					try (m = o.material) catch (m = undefined)
-					if m != undefined do
+					if m != undefined then
 					(
 						local nm = physFor m cm
-						if nm != m do
+						if nm != m then
 						(
 							try
 							(
@@ -2602,7 +3337,11 @@ global aioli_phys2vray_tab    -- set to 1 (EXPORT) or 2 (CONVERT) by a caller th
 							)
 							catch (warn ("\"" + o.name + "\": export material not assigned: " + (getCurrentException())))
 						)
+						else
+							append asIs ("\"" + o.name + "\" (" + ((classOf m) as string) + " \"" + m.name + "\")")
 					)
+					else if (superClassOf o) == GeometryClass and (classOf o) != Targetobject do
+						append asIs ("\"" + o.name + "\" (no material)")
 				)
 			)
 			catch
@@ -2610,8 +3349,33 @@ global aioli_phys2vray_tab    -- set to 1 (EXPORT) or 2 (CONVERT) by a caller th
 				prepared = false
 				warn ("export not written, preparation failed: " + (getCurrentException()))
 			)
+			curMat = ""
 			if prepared do
 			(
+				-- 1.10: the counts of the log explained. Objects that get no
+				-- temporary material (nothing to convert on them), and VRayMtl
+				-- the FBX / glTF will not hold (behind the first sub-material
+				-- of a container).
+				try
+				(
+					if asIs.count > 0 do
+					(
+						local s = ""
+						for i = 1 to (amin asIs.count 12) do s += (if i > 1 then ", " else "") + asIs[i]
+						if asIs.count > 12 do s += "..."
+						logLine ""
+						logLine ("    " + (asIs.count as string) + " object(s) keep their own material in the FBX / glTF, nothing to convert on them: " + s)
+					)
+					local missed = for v in (scanVRay()) where (findItem rvMatSrc v) == 0 collect v
+					if missed.count > 0 do
+					(
+						local s = ""
+						for i = 1 to (amin missed.count 12) do s += (if i > 1 then ", " else "") + "\"" + missed[i].name + "\""
+						if missed.count > 12 do s += "..."
+						logLine ("    " + (missed.count as string) + " VRayMtl of the selection not in the FBX / glTF, behind the first sub-material of a container: " + s)
+					)
+				)
+				catch (warn ("export counts failed: " + (getCurrentException())))
 				logLine ""
 				logLine "Export"
 				try (exportNotes paths) catch (warn ("export notes failed: " + (getCurrentException())))
@@ -2670,6 +3434,7 @@ global aioli_phys2vray_tab    -- set to 1 (EXPORT) or 2 (CONVERT) by a caller th
 						vsReady = false
 						warn (".vrscene not written, preparation failed: " + (getCurrentException()))
 					)
+					curMat = ""
 					-- CONVERT would reload these linear in place; the export changes nothing
 					local keptData = for b in dataBitmaps where (findItem vbMade b) == 0 and (findItem colorBitmaps b) == 0 collect b
 					if chkLinear.checked and keptData.count > 0 do
@@ -2733,6 +3498,7 @@ global aioli_phys2vray_tab    -- set to 1 (EXPORT) or 2 (CONVERT) by a caller th
 			(
 				logLine ""
 				logLine ("\"" + vm.name + "\" -> Physical Material")
+				curMat = vm.name
 				local pm = undefined
 				try (pm = toPhysical vm cm)
 				catch
@@ -2799,6 +3565,8 @@ global aioli_phys2vray_tab    -- set to 1 (EXPORT) or 2 (CONVERT) by a caller th
 		fn runTool dryRun =
 		(
 			warnCount = 0
+			logClose()
+			sumReset()
 			fwdReset dryRun
 
 			if not (vrayAvailable()) then
@@ -2868,6 +3636,10 @@ global aioli_phys2vray_tab    -- set to 1 (EXPORT) or 2 (CONVERT) by a caller th
 		fn runReverse doExport =
 		(
 			warnCount = 0
+			logClose()
+			sumReset()
+			pendingWarns = #()
+			pendingNotes = #()
 			rvReset()
 			if doExport and not (chkFbx.checked or chkGlb.checked or chkVrscene.checked) then
 				messageBox "Tick FBX, glTF (.glb) and/or .vrscene." title:"aioli-phys2vray"
@@ -2892,6 +3664,25 @@ global aioli_phys2vray_tab    -- set to 1 (EXPORT) or 2 (CONVERT) by a caller th
 							"They will get the Physical Material as well: a material is replaced wherever it is used.\n\nContinue?") \
 							title:"aioli-phys2vray"
 				)
+				-- 1.10: the production renderer, asked about before anything is
+				-- written. Under another renderer than V-Ray (Arnold...), V-Ray's
+				-- exporter writes no .vrscene, and only a line at the end of the
+				-- log said so. Render settings are not this tool's to change:
+				-- it says what to do and lets the user stop here.
+				if proceed and doExport and chkVrscene.checked do
+				(
+					local rn = ""
+					try (rn = (classOf renderers.current) as string) catch (rn = "")
+					if rn != "" and not (isVRayRenderer rn) do
+					(
+						proceed = queryBox ("The production renderer is \"" + rn + "\", not V-Ray:\n" + \
+							"V-Ray's exporter will most likely write no .vrscene.\n\n" + \
+							"To get it: Render Setup > Renderer > V-Ray, then EXPORT again.\n\n" + \
+							"Export anyway?") title:"aioli-phys2vray"
+						if proceed do
+							append pendingWarns ("the production renderer is \"" + rn + "\", not V-Ray: the .vrscene may not be written (asked before the export, answered: export anyway)")
+					)
+				)
 				if proceed and doExport do
 				(
 					paths = exportPaths()
@@ -2907,9 +3698,13 @@ global aioli_phys2vray_tab    -- set to 1 (EXPORT) or 2 (CONVERT) by a caller th
 					-- EXPORT leaves the scene as it was: it must not ask to be saved
 					local dirty = true
 					try (dirty = getSaveRequired()) catch (dirty = true)
+					-- 1.10: the log of an EXPORT is also written next to its files
+					if doExport do logOpen paths
 					logLine ""
 					logLine ("[aioli-phys2vray] " + (if doExport then "EXPORT FOR BLENDER" else "V-RAY -> PHYSICAL") + " - " + \
 						(found.count as string) + " VRayMtl on " + (selection.count as string) + " selected object(s)")
+					if doExport do
+						logLine ("    scene: " + (if maxFileName == "" then "(not saved)" else (maxFilePath + maxFileName)) + "  -  " + (localTime as string))
 					-- with "Propagate Materials to Instances" on, the temporary materials of
 					-- the export (and their restore) would reach instances outside the run
 					local propWas = undefined
@@ -2952,6 +3747,10 @@ global aioli_phys2vray_tab    -- set to 1 (EXPORT) or 2 (CONVERT) by a caller th
 						)
 					)
 					if doExport and not dirty do try (setSaveRequired false) catch ()
+					-- 1.10: the exported objects (log file only), the warnings by kind
+					curMat = ""
+					if doExport do try (logObjects()) catch ()
+					try (logSummary()) catch ()
 					local msg = if doExport then
 						((if paths[1] != undefined or paths[2] != undefined then ((rvConverted as string) + " VRayMtl converted for the export, ") else "") + \
 						(if vsConverted > 0 then ((vsConverted as string) + " Physical as VRayMtl in the .vrscene, ") else "") + \
@@ -2959,7 +3758,14 @@ global aioli_phys2vray_tab    -- set to 1 (EXPORT) or 2 (CONVERT) by a caller th
 					else
 						((n as string) + " VRayMtl replaced by Physical, " + (warnCount as string) + " warning(s). Ctrl+Z to go back.")
 					logLine ("[aioli-phys2vray] " + msg)
-					lblStatus.text = msg + "\nDetails in the MAXScript Listener (F11)."
+					local logNote = "Details in the MAXScript Listener (F11)."
+					if doExport and logFile != undefined do
+					(
+						format "    log written: %\n" logPath
+						logNote = "Log: " + (filenameFromPath logPath) + ", next to the files."
+					)
+					logClose()
+					lblStatus.text = msg + "\n" + logNote
 				)
 			)
 			refreshStatus()
@@ -2990,6 +3796,7 @@ global aioli_phys2vray_tab    -- set to 1 (EXPORT) or 2 (CONVERT) by a caller th
 				setINISetting iniFile "Settings" "Tab" (tabNow as string)
 				setINISetting iniFile "Settings" "MoreExport" (moreExp as string)
 				setINISetting iniFile "Settings" "MoreConvert" (moreCnv as string)
+				setINISetting iniFile "Settings" "ExportDir" exportDir
 			)
 			catch()
 		)
@@ -3023,6 +3830,8 @@ global aioli_phys2vray_tab    -- set to 1 (EXPORT) or 2 (CONVERT) by a caller th
 					v = getINISetting iniFile "Settings" "Tab"; if v == "1" or v == "2" do tabNow = (v as integer)
 					v = getINISetting iniFile "Settings" "MoreExport"; if v != "" do moreExp = (v == "true")
 					v = getINISetting iniFile "Settings" "MoreConvert"; if v != "" do moreCnv = (v == "true")
+					-- 1.10: the folder EXPORT proposes ("" or absent: the folder of the .max file)
+					v = getINISetting iniFile "Settings" "ExportDir"; if v != undefined do exportDir = v
 				)
 			)
 			catch()
@@ -3039,6 +3848,7 @@ global aioli_phys2vray_tab    -- set to 1 (EXPORT) or 2 (CONVERT) by a caller th
 			(
 				for c in #(chkEmbed, chkInstances, chkUnwrap) do
 					if not c.checked do n += 1
+				if exportDir != "" do n += 1
 			)
 			else
 			(
@@ -3057,6 +3867,15 @@ global aioli_phys2vray_tab    -- set to 1 (EXPORT) or 2 (CONVERT) by a caller th
 				(if n > 0 then ("     (" + (n as string) + " changed)") else "")
 		)
 
+		-- 1.10: the folder EXPORT proposes, on the label under its two buttons
+		-- (the end of a long path: the label is one line of 266 px)
+		fn showDir =
+		(
+			local d = exportDir
+			if d.count > 44 do d = "..." + (substring d (d.count - 40) 41)
+			lblDir.text = if exportDir == "" then "EXPORT proposes the folder of the .max file." else ("EXPORT proposes: " + d)
+		)
+
 		-- shows the controls of the tab on show, hides the others, sizes the dialog
 		fn showTab =
 		(
@@ -3065,20 +3884,21 @@ global aioli_phys2vray_tab    -- set to 1 (EXPORT) or 2 (CONVERT) by a caller th
 			cbExport.checked = ex
 			cbConvert.checked = cv
 			for c in #(lblExpCap, chkFbx, chkVrscene, chkGlb, btnExport) do c.visible = ex
-			for c in #(chkEmbed, chkInstances, chkUnwrap) do c.visible = (ex and moreExp)
+			for c in #(chkEmbed, chkInstances, chkUnwrap, btnDir, btnDirClear, lblDir) do c.visible = (ex and moreExp)
 			for c in #(lblCnvCap, btnGo, btnToPhys) do c.visible = cv
 			for c in #(btnReport, lblReport, grpRefl, chkPbrRefl, lblRough, ddlRough, grpMaps, chkVRayBitmap, \
 				chkRandomizer, chkNormalBump, chkWrapNormal, chkFlipGreen, chkAlphaOpacity, chkLinear) do
 				c.visible = (cv and moreCnv)
 			lblStatus.pos = if ex then [10,162] else [10,178]
 			btnMore.pos = if ex then [10,196] else [10,212]
-			local h = if ex then (if moreExp then 290 else 224) else (if moreCnv then 542 else 240)
+			local h = if ex then (if moreExp then 346 else 224) else (if moreCnv then 542 else 240)
 			try (aioli_roPhys2Vray.height = h) catch ()
 			-- a hidden control is also disabled: say again what is enabled, in case
 			-- showing it does not bring that back (refreshStatus does the buttons)
-			for c in #(lblExpCap, chkFbx, chkVrscene, chkGlb, chkUnwrap, lblCnvCap, lblReport, grpRefl, chkPbrRefl, lblRough, \
+			for c in #(lblExpCap, chkFbx, chkVrscene, chkGlb, chkUnwrap, btnDir, btnDirClear, lblDir, lblCnvCap, lblReport, grpRefl, chkPbrRefl, lblRough, \
 				ddlRough, grpMaps, chkVRayBitmap, chkNormalBump, chkWrapNormal, chkFlipGreen, chkAlphaOpacity, chkLinear) do
 				c.enabled = true
+			showDir()
 			chkRandomizer.enabled = chkVRayBitmap.checked
 			chkEmbed.enabled = chkFbx.checked
 			chkInstances.enabled = chkFbx.checked
@@ -3103,6 +3923,27 @@ global aioli_phys2vray_tab    -- set to 1 (EXPORT) or 2 (CONVERT) by a caller th
 		on chkEmbed changed st do updateMore()
 		on chkInstances changed st do updateMore()
 		on chkUnwrap changed st do updateMore()
+		on btnDir pressed do
+		(
+			local start = if exportDir != "" then exportDir else maxFilePath
+			local d = undefined
+			try (d = getSavePath caption:"aioli-phys2vray - the folder EXPORT SELECTION proposes" initialDir:start)
+			catch (d = undefined)
+			if d != undefined and d != "" do
+			(
+				exportDir = d
+				showDir()
+				updateMore()
+				saveSettings()
+			)
+		)
+		on btnDirClear pressed do
+		(
+			exportDir = ""
+			showDir()
+			updateMore()
+			saveSettings()
+		)
 		on chkPbrRefl changed st do updateMore()
 		on ddlRough selected i do updateMore()
 		on chkRandomizer changed st do updateMore()
@@ -3152,6 +3993,7 @@ global aioli_phys2vray_tab    -- set to 1 (EXPORT) or 2 (CONVERT) by a caller th
 		on aioli_roPhys2Vray close do
 		(
 			saveSettings()
+			logClose()
 			callbacks.removeScripts id:#aioli_phys2vray
 		)
 	)
