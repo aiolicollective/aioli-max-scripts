@@ -4,7 +4,8 @@
 > library (2026-11-30): materials and lights came in, with four defects. 1.1
 > fixes them and adds three material settings; it is tested outside 3ds Max on
 > the 155 files of the library, **not yet tried in 3ds Max**. 1.2 adds the
-> summary window, **not tried in 3ds Max either**. Read the Listener
+> summary window, 1.3 turns normal maps the right way for 3ds Max and sets the
+> primaries written in the file: **not tried in 3ds Max either**. Read the Listener
 > (`F11`) after every run. What is still unverified is listed in
 > [`NOTES.md`](NOTES.md).
 
@@ -24,7 +25,7 @@ matching V-Ray classes, finding the materials by their name.
 - **File format:** [`FORMAT.md`](FORMAT.md) — format 2 (English keys); format 1
   (French keys, our earlier files) is read too
 - **Compatibility:** 3ds Max 2022+ (Python 3), V-Ray 5+. Written for 3ds Max 2026 / V-Ray 7.
-- **Version:** 1.2 — **in test**, see the [changelog](#changelog)
+- **Version:** 1.3 — **in test**, see the [changelog](#changelog)
 
 ---
 

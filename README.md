@@ -50,7 +50,10 @@ saving included, works straight from the drag & drop. See
 [`sunpos/README.md`](sunpos/README.md#time-zone).
 
 To update later: `git pull` in the clone. That is all — the buttons keep pointing at
-the same files and pick the new version up on the next click.
+the same files. `sunpos`, `phys2vray` and `fbx2vray` read their file again at every
+click, so they pick the new version up at once; `clonelayers` and `ratiomask` reopen
+the version already loaded and pick it up after 3ds Max is restarted (or when the
+`.ms` is dragged in again).
 
 ---
 
@@ -74,7 +77,8 @@ All of them behave the same way, on purpose:
   `usermacros` folder and re-reads it on startup.
 - **The button follows `git pull`.** Each macro is a thin launcher holding the path
   to its file in the clone, baked in when you drag the `.ms` in. It never carries a
-  copy of the code, so a pull is enough.
+  copy of the code, so a pull is enough (for `clonelayers` and `ratiomask`, once
+  3ds Max has been restarted — see [Install](#install)).
 - **Move the clone and the button breaks** — the baked path no longer resolves. You
   get an explicit message saying so; drag the `.ms` in once more and it is fixed.
 
@@ -85,7 +89,8 @@ Uninstalling a button means deleting the matching `.mcr` in
 
 ## Compatibility
 
-Written for **3ds Max 2026**, tested there.
+Written for **3ds Max 2026**. What has actually been run there, tool by tool, is
+under [Status](#status).
 
 `clonelayers` only uses stable, non-deprecated API (`layermanager`,
 `maxOps.cloneNodes`, native `rollout` UI) and should run on 2016 and up.
@@ -103,14 +108,14 @@ the V-Ray one by nature: it needs V-Ray 5+ loaded, and runs on 3ds Max 2017+
 
 ## Status
 
-The first three are installed on the collective's machines: dragged in,
-buttons in place, working. `clonelayers` and `sunpos` are at **v1.0**, `ratiomask` at
-**v1.3** — see its [changelog](ratiomask/README.md#changelog).
+The first three are installed and in use: dragged in, buttons in place, working.
+`clonelayers` and `sunpos` are at **v1.0**, `ratiomask` at **v1.4** — see its
+[changelog](ratiomask/README.md#changelog).
 
 `phys2vray` is at **v1.10, in test**: written without a 3ds Max at hand,
 tried on real exports and corrected as we go (1.9 is a new panel, two tabs;
 1.9.1 adds two warnings to EXPORT; 1.10 reworks EXPORT from the logs of real
-exports and is not tried in 3ds Max yet). Its
+exports and is now the one in use on real exports, its own logs still to be read). Its
 [`NOTES.md`](phys2vray/NOTES.md) lists what is still unverified.
 
 `fbx2vray` is at **v1.3, in test**: 1.0 was tried in 3ds Max on seven assets

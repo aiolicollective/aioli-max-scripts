@@ -16,7 +16,7 @@ changing something that looks odd: it may be a fix.
 - **1.2 (2026-11-30)**: the summary window. Checked outside 3ds Max against a fake `pymxs` (ten runs: own file,
   no file, piece of a set, cancel, reuse, unreadable file, import refused, APPLY, no panel, nothing picked);
   **not tried in 3ds Max** (questions 16 and 17). The materials and lights are built by the code of 1.1.
-- **1.0 tried in 3ds Max 2026 / V-Ray 7 (2026-11-30, victor.oli)**, IMPORT FBX
+- **1.0 tried in 3ds Max 2026 / V-Ray 7 (2026-11-30)**, IMPORT FBX
   on seven assets of our library, scene in centimetres: no Python error;
   materials built for six assets (19 `VRayMtl` and `VRayLightMtl`), the 11
   lights of an artwork created. Four defects, all fixed in 1.1:
@@ -219,7 +219,7 @@ are set even when the colour is white: they are the scatter colour and radius.
 
 ### The summary window (1.2)
 
-Asked for by victor.oli (2026-11-30): until then a run said nothing on screen,
+Until 1.2 a run said nothing on screen,
 everything was in the Listener. `fbx2vray.py` fills a `SUMMARY` dictionary as
 the run goes and hands five things to `aioli_fbx2vray_summary` (in the `.ms`,
 like the Reuse / Rebuild question): the file, objects, materials, lights, and

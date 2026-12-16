@@ -6,7 +6,7 @@ preview different image ratios **without ever touching the render settings**.
 - **File:** `aioli-ratiomask.ms` — single file, no dependency
 - **Compatibility:** 3ds Max 2026, and earlier versions with a Nitrous viewport
 - **Renderer:** irrelevant (V-Ray, Corona…) — this only draws in the viewport
-- **Version:** 1.3
+- **Version:** 1.4
 
 ---
 
@@ -50,7 +50,7 @@ the `.ms` in once more — see the [root README](../README.md#toolbar-buttons).
 | **Enable overlay** | Turns the display on and off. |
 | **Ratio** (list) | Crop ratio: fixed presets plus a **Custom** entry. |
 | **Flip** | Swaps the orientation (16:9 ↔ 9:16, 4:5 ↔ 5:4…). Falls back to Custom when no preset matches. |
-| **W / H** | Width / height of the **Custom** ratio. Live only while "Custom" is selected. |
+| **W / H** | Width / height of the **Custom** ratio, 1 to 99999: a ratio, not a size — only the quotient counts, so real pixel dimensions can be typed in. Live only while "Custom" is selected. |
 | **Offset** | Shifts the frame on the free axis (vertical in landscape, horizontal in portrait). Expressed as a % of the slack: `0` = centred, `±100` = against an edge. Always clamped to the 1:1 square. |
 | **C** | Recentres the offset (back to 0). |
 | **Matte** | Shows/hides the matte bands, plus a colour picker (default near-black grey). |
@@ -180,6 +180,10 @@ through `gw.wPolyline`, the only primitive that proved reliable here.
 
 ## Changelog
 
+- **1.4** — the Custom **W / H** fields go up to 99999 (was 500) and are wider:
+  they are a ratio, not a size, so the real pixel dimensions of a crop can be typed
+  as they are (9354 × 6283). Past 9 characters the viewport label switches to the
+  decimal form (`1.489:1`). Drawing code untouched.
 - **1.3** — the `Opacity` slider is gone: the matte is solid again.
 - **1.2** — matte opacity (simulated by thinning the fill) and **Safe frame
   auto**: the safe frame follows the viewport the overlay draws in instead of
