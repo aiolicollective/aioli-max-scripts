@@ -42,7 +42,7 @@ paths are accepted). fbx2vray makes them absolute from the file's folder and
 checks they exist.
 
 Colour values are **linear, in the rendering space of the source scene**
-(`rendering_space`, ACEScg in ours). fbx2vray sets them as they are: a scene
+(`rendering_space`, ACEScg by default). fbx2vray sets them as they are: a scene
 rendering in another space gets other colours (the Listener says so when it can
 read the scene's space).
 

@@ -1344,7 +1344,7 @@ def apply_materials(V, nodes, mode, existing):
 
 
 def check_rendering_space(V):
-    """colour values of the file are linear in the rendering space of the source scene (ACEScg in ours)"""
+    """colour values of the file are linear in the rendering space of the source scene (ACEScg by default)"""
     want = str(V.get("rendering_space") or "ACEScg")
     have = None
     try:

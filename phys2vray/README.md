@@ -350,7 +350,7 @@ and how long each file took to write.
   remembered by an older version do not override the new defaults; tick glTF
   once and it stays ticked). Another tool can ask for a tab: fbx2vray opens
   this one on CONVERT.
-- **1.8** — Asked for after the MCA animation pilot (Max → FBX → Blender).
+- **1.8** — Asked for after an animation pilot (Max → FBX → Blender).
   The FBX keeps the instances of the selection (*Keep instances in the FBX*,
   on by default; the exporter's own setting is put back after). The log counts
   the objects sharing a mesh, and warns when cameras or V-Ray lights go out

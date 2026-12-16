@@ -171,7 +171,7 @@ over and not said: socket multipliers other than 100 %, the subdivision
 modifier of the source (put a TurboSmooth back where it is needed).
 
 **Colours** are set as the linear values of the source scene's rendering space
-(ACEScg in ours, see `rendering_space` in [`FORMAT.md`](FORMAT.md)): right in a
+(ACEScg by default, see `rendering_space` in [`FORMAT.md`](FORMAT.md)): right in a
 scene that renders in the same space.
 
 ---

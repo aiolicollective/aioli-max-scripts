@@ -68,7 +68,7 @@ Listener.** That output is the ground truth the open questions below need.
 | 26 | Which exporter leaves the viewport redraw off, V-Ray's `.vrscene` one or the FBX one? | Fixed either way (1.7.1): in the test of 1.7.1 every FBX + `.vrscene` export needed one step. A `.vrscene`-only export would tell. | `restoreRedraw` |
 | 27 | Besides the Physical Material, which 3ds Max materials does V-Ray's `.vrscene` exporter leave out (*Unsupported material* in V-Ray's log)? Standard, Arch & Design, Blend…? | Only the Physical is converted for the export (1.7.2); another one would need the same treatment. | `vrayFor` |
 | 28 | ~~`FBXExporterSetParam "PreserveInstances"`: does it take, and does Blender's FBX importer give linked meshes?~~ Yes on both counts (3ds Max 2026, Blender 5.2: the log says *Preserve Instances on*, the instances come in as linked meshes). | — | `exportFbx` |
-| 29 | `vrayExportVRScene … exportView:true` with a VRayPhysicalCamera as the active view: are `RenderView` and `CameraPhysical` both written, with the camera's own focal length, shift and focus? With the render view locked to another viewport, which one is written? And with `exportView:false`, is a selected camera written at all? | Blender rebuilds the camera from these (MCA pilot, 2026-10-30: `RenderView` transform, `CameraPhysical` field of view, shift = − V-Ray offset). | `exportVrscene` |
+| 29 | `vrayExportVRScene … exportView:true` with a VRayPhysicalCamera as the active view: are `RenderView` and `CameraPhysical` both written, with the camera's own focal length, shift and focus? With the render view locked to another viewport, which one is written? And with `exportView:false`, is a selected camera written at all? | Blender rebuilds the camera from these (animation pilot, 2026-10-30: `RenderView` transform, `CameraPhysical` field of view, shift = − V-Ray offset). | `exportVrscene` |
 | 30 | 1.9, the panel: does `rollout.height` resize the dialog when it is set in the `open` handler (it is set once more right after `createDialog`)? Do `.visible` and `.pos` behave on every control type used (checkbox, button, checkbutton, label, dropdownlist, groupBox)? Does a control hidden then shown come back enabled? **Partly answered:** the EXPORT tab has been used for real exports since 2026-12-02 without a complaint; the CONVERT tab and the unfolded options have no report yet. | A tab showing the other tab's controls, a dialog that stays 224 px high, or greyed boxes after a tab change. | `showTab` |
 | 31 | 1.9: positions were set by hand, without 3ds Max: any caption cut or overlapping at the right edge (300 px wide), on a display scaled above 100 %? | Cosmetic; give the `pos:` / `width:` to change. | UI block |
 | 32 | ~~1.9.1: where does 3ds Max give V-Ray's rendering colour space?~~ `ColorPipelineMgr.renderingColorSpace` answers, with the name (`ACEScg`), on 3ds Max 2026 in OCIO mode. The fallback on the renderer's properties has not been needed; gamma mode not tried. | — | `renderingSpaceInfo` |
@@ -284,7 +284,7 @@ file written logs how long it took, and the status line the total.
 
 ### Physical Materials written as VRayMtl in the `.vrscene` (1.7.2)
 
-Test of 1.7.1 on the MCA scene: V-Ray's `.vrscene` exporter logs *Unsupported
+Test of 1.7.1 on a production scene: V-Ray's `.vrscene` exporter logs *Unsupported
 material* for every Physical Material and leaves it out, so those objects came
 without their material. Since 1.7.2 the `.vrscene` export does what the FBX one
 does the other way: the objects get, for the export only, a VRayMtl built by
@@ -309,7 +309,7 @@ the run and puts it back after, whatever happens.
 
 ### Instances kept, cameras said, view on demand (1.8)
 
-MCA animation pilot (2026-10-30): a set exported with EXPORT SELECTION came into
+Animation pilot (2026-10-30): a set exported with EXPORT SELECTION came into
 Blender with no instance at all — 77 linked objects, 77 meshes, some at 750 k
 vertices each. The FBX exporter's *Preserve Instances* was off. 1.8 sets it from
 an option (on by default) and puts the exporter's own value back, like *Embed
@@ -352,7 +352,7 @@ other maps` sits on the EXPORT tab and is read by V-RAY -> PHYSICAL too.
 
 Defaults: `.vrscene` is now ticked — this **reverses the decision of 1.8**
 (the formal import test is still not run, but FBX + `.vrscene` is our rule and
-has carried the 61 MCA assets) — and glTF is unticked. Both under new `.ini`
+has carried the 61 assets of a production) — and glTF is unticked. Both under new `.ini`
 keys (`WriteVrscene`, `WriteGlb`), like `FlipGreenOpenGL` in 1.1, so a box
 remembered by an older version does not override them.
 

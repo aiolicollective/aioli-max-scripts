@@ -2852,7 +2852,7 @@ global aioli_phys2vray_tab    -- set to 1 (EXPORT) or 2 (CONVERT) by a caller th
 			try (FBXExporterSetParam "EmbedTextures" chkEmbed.checked)
 			catch (warn "FBX: Embed Media could not be set, the exporter's own setting is used")
 			-- 1.8: without it the exporter writes one mesh per object, instances
-			-- included (MCA scene, 2026-10-30: 77 linked objects, 77 meshes in Blender)
+			-- included (a production scene, 2026-10-30: 77 linked objects, 77 meshes in Blender)
 			local oldInst = undefined
 			try (oldInst = FBXExporterGetParam "PreserveInstances") catch (oldInst = undefined)
 			local instSet = true
